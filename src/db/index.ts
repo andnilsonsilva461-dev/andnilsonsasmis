@@ -56,19 +56,39 @@ function attachClientErrorGuard(client: PoolClient) {
   });
 }
 
+export function hasDatabaseConfig(): boolean {
+  return Boolean(process.env.DATABASE_URL?.trim() || process.env.SQL_HOST?.trim());
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const rawPool = new Pool({
-      host: process.env.SQL_HOST,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      max: 6,
-      idleTimeoutMillis: 20000,
-      connectionTimeoutMillis: 15000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10000,
-    });
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    const isLocalDbUrl = Boolean(databaseUrl && /localhost|127\.0\.0\.1/i.test(databaseUrl));
+    const sslDisabled = Boolean(databaseUrl && /sslmode=disable/i.test(databaseUrl));
+
+    const poolConfig = databaseUrl
+      ? {
+          connectionString: databaseUrl,
+          ssl: isLocalDbUrl || sslDisabled ? undefined : { rejectUnauthorized: false },
+          max: 6,
+          idleTimeoutMillis: 20000,
+          connectionTimeoutMillis: 15000,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10000,
+        }
+      : {
+          host: process.env.SQL_HOST,
+          user: process.env.SQL_USER,
+          password: process.env.SQL_PASSWORD,
+          database: process.env.SQL_DB_NAME,
+          max: 6,
+          idleTimeoutMillis: 20000,
+          connectionTimeoutMillis: 15000,
+          keepAlive: true,
+          keepAliveInitialDelayMillis: 10000,
+        };
+
+    const rawPool = new Pool(poolConfig);
 
     rawPool.on('error', (err) => {
       if (isTransientSqlError(err)) {

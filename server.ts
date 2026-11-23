@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import pino from 'pino';
 import QRCode from 'qrcode';
@@ -15,7 +16,7 @@ import makeWASocket, {
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { SAAS_PLANS, type SaaSPlanId } from './src/lib/plans.ts';
-import { ensureDatabaseReady } from './src/db/index.ts';
+import { ensureDatabaseReady, hasDatabaseConfig } from './src/db/index.ts';
 import {
   createPoolDrawer,
   renderProspectingMessage,
@@ -149,10 +150,19 @@ interface BaileysSessionState {
   updatedAt: number;
 }
 
-const PORT = 3000;
-const SESSIONS_ROOT = path.resolve(process.cwd(), '.baileys_sessions');
-if (!fs.existsSync(SESSIONS_ROOT)) {
-  fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+const PORT = Number(process.env.PORT || 3000);
+const isServerlessRuntime = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const SESSIONS_ROOT = isServerlessRuntime
+  ? path.join(os.tmpdir(), '.baileys_sessions')
+  : path.resolve(process.cwd(), '.baileys_sessions');
+try {
+  if (!fs.existsSync(SESSIONS_ROOT)) {
+    fs.mkdirSync(SESSIONS_ROOT, { recursive: true });
+  }
+} catch (err) {
+  console.warn('Warning creating Baileys sessions directory:', err);
 }
 
 const baileysSessions = new Map<string, BaileysSessionState>();
@@ -3043,9 +3053,53 @@ async function notifyAdminOfNewRegistration(params: {
   };
 }
 
-async function bootstrap() {
+let dbWarmupPromise: Promise<void> | null = null;
+
+export function createApiApp(): express.Express {
   const app = express();
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    return next();
+  });
+
   app.use(express.json({ limit: '15mb' }));
+
+  app.use('/api', async (req, res, next) => {
+    if (req.path === '/health') return next();
+    if (!hasDatabaseConfig()) {
+      return res.status(503).json({
+        ok: false,
+        error:
+          'Banco de dados PostgreSQL não configurado na Vercel. Adicione DATABASE_URL (ou SQL_HOST/SQL_USER/SQL_PASSWORD/SQL_DB_NAME) nas Environment Variables da Vercel, ou defina VITE_API_BASE_URL apontando para seu servidor backend.',
+      });
+    }
+    if (!dbWarmupPromise) {
+      dbWarmupPromise = ensureDatabaseReady().catch((err) => {
+        dbWarmupPromise = null;
+        throw err;
+      });
+    }
+    try {
+      await dbWarmupPromise;
+      return next();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(503).json({
+        ok: false,
+        error: `Falha ao conectar ao banco PostgreSQL: ${message}`,
+      });
+    }
+  });
 
   function sendRouteError(res: express.Response, err: unknown, fallback: string) {
     if (err instanceof QuotaExceededError) {
@@ -3107,6 +3161,8 @@ async function bootstrap() {
     ).length;
     res.json({
       ok: true,
+      databaseConfigured: hasDatabaseConfig(),
+      serverless: isServerlessRuntime,
       activeBaileysSessions: baileysSessions.size,
       connectedBaileysSessions,
       geminiConfigured: isGeminiConfigured(),
@@ -6300,6 +6356,12 @@ Entregue em português do Brasil:
     }
   });
 
+  return app;
+}
+
+async function bootstrap() {
+  const app = createApiApp();
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -6385,7 +6447,9 @@ Entregue em português do Brasil:
   });
 }
 
-bootstrap().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+if (!isServerlessRuntime) {
+  bootstrap().catch((err) => {
+    console.error('Fatal server startup error:', err);
+    process.exit(1);
+  });
+}

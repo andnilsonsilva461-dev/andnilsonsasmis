@@ -31,6 +31,17 @@ async function forceRefreshUserToken(user: User): Promise<string> {
   return pendingForceRefresh;
 }
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '');
+
+export function resolveApiUrl(url: string): string {
+  if (/^https?:\/\//i.test(url) || !API_BASE_URL) {
+    return url;
+  }
+  return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
+}
+
 async function performAuthorizedFetch(
   url: string,
   options: RequestInit,
@@ -41,7 +52,7 @@ async function performAuthorizedFetch(
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(url, {
+  return fetch(resolveApiUrl(url), {
     ...options,
     headers,
   });
@@ -109,8 +120,12 @@ export async function apiFetch<T>(
       res.status === 401 ||
       data.code === 'AUTH_EXPIRED' ||
       data.code === 'AUTH_MISSING';
+    const fallbackMessage =
+      res.status === 404
+        ? `Rota da API não encontrada (${url} · HTTP 404). Verifique se o backend da Vercel (/api) está publicado com este código atualizado ou configure VITE_API_BASE_URL.`
+        : `Erro na requisição (HTTP ${res.status}).`;
     throw new ApiError(
-      data.error || `Erro na requisição (HTTP ${res.status}).`,
+      data.error || fallbackMessage,
       res.status,
       Boolean(data.quotaExceeded),
       isAuthExpired

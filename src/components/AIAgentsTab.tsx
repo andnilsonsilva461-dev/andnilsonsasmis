@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { resolveApiUrl } from '../lib/apiClient';
 import { copyTextToClipboard } from '../lib/clipboard';
 import {
   Bot,
@@ -250,7 +251,7 @@ export function AIAgentsTab({
 
   const checkHealth = useCallback(async () => {
     try {
-      const res = await fetch('/api/health');
+      const res = await fetch(resolveApiUrl('/api/health'));
       if (!res.ok) return;
       const json = (await res.json()) as {
         geminiConfigured?: boolean;

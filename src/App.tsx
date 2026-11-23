@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Menu, AlertCircle, X, BellRing, UserCheck, QrCode } from 'lucide-react';
 import {
   auth,
+  formatFirebaseAuthError,
   signInWithGooglePopup,
   signOutAccount,
 } from './lib/firebase';
@@ -979,11 +980,7 @@ export default function App() {
     try {
       await signInWithGooglePopup();
     } catch (err) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível concluir o login com Google.'
-      );
+      setAuthError(formatFirebaseAuthError(err));
     } finally {
       setAuthLoading(false);
     }
@@ -1003,7 +1000,7 @@ export default function App() {
       await signInWithGooglePopup();
       setWorkspaceBanner(null);
     } catch (err) {
-      reportErrorBanner(err);
+      reportErrorBanner(new Error(formatFirebaseAuthError(err)));
     }
   }
 

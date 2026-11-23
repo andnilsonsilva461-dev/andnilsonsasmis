@@ -15,6 +15,7 @@ import {
   Users,
   Workflow,
 } from 'lucide-react';
+import { resolveApiUrl } from '../lib/apiClient';
 import type { SaaSPlanId } from '../lib/plans';
 import { Alert, Badge, Button, Card, Input, Textarea } from './ui';
 
@@ -141,7 +142,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
     setSubmitting(true);
 
     try {
-      const res = await fetch('/api/public/registrations', {
+      const res = await fetch(resolveApiUrl('/api/public/registrations'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
