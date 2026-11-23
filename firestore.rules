@@ -1,0 +1,401 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'companyName', 'plan', 'dailyLimit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'companyName', 'plan', 'dailyLimit', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
+        && data.plan in ['starter', 'escala']
+        && data.dailyLimit is number && data.dailyLimit >= 10 && data.dailyLimit <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWhatsAppInstance(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'engine', 'status', 'phoneNumber', 'pushName',
+          'gatewayUrl', 'gatewayApiKey', 'gatewayInstanceName',
+          'dailyLimit', 'sentToday', 'lastError', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'engine', 'status', 'phoneNumber', 'pushName',
+          'gatewayUrl', 'gatewayApiKey', 'gatewayInstanceName',
+          'dailyLimit', 'sentToday', 'lastError', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.engine in ['baileys_native', 'evolution_api', 'wppconnect', 'z_api']
+        && data.status in ['disconnected', 'connecting', 'qr_ready', 'connected', 'error']
+        && data.phoneNumber is string && data.phoneNumber.size() <= 40
+        && data.pushName is string && data.pushName.size() <= 120
+        && data.gatewayUrl is string && data.gatewayUrl.size() <= 300
+        && data.gatewayApiKey is string && data.gatewayApiKey.size() <= 300
+        && data.gatewayInstanceName is string && data.gatewayInstanceName.size() <= 100
+        && data.dailyLimit is number && data.dailyLimit >= 1 && data.dailyLimit <= 5000
+        && data.sentToday is number && data.sentToday >= 0 && data.sentToday <= 5000
+        && data.lastError is string && data.lastError.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'phone', 'company', 'role', 'stage', 'notes', 'lastContactIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'phone', 'company', 'role', 'stage', 'notes', 'mapsUrl', 'lastContactIso', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 32
+        && data.company is string && data.company.size() <= 120
+        && data.role is string && data.role.size() <= 100
+        && data.stage in ['novo', 'contatado', 'respondeu', 'qualificado', 'descartado']
+        && data.notes is string && data.notes.size() <= 1000
+        && (!('mapsUrl' in data) || (data.mapsUrl is string && data.mapsUrl.size() <= 1000))
+        && data.lastContactIso is string && data.lastContactIso.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'instanceId', 'targetStage', 'messageTemplate',
+          'minDelaySec', 'maxDelaySec', 'mode', 'status',
+          'totalLeads', 'sentCount', 'failedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'instanceId', 'targetStage', 'messageTemplate',
+          'minDelaySec', 'maxDelaySec', 'mode', 'status',
+          'totalLeads', 'sentCount', 'failedCount', 'createdAt', 'updatedAt',
+          'drawStrategy', 'messagePool', 'shuffleLeads', 'batchSize', 'batchPauseSec', 'simulateTyping'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidId(data.instanceId)
+        && data.targetStage in ['todos', 'novo', 'contatado', 'respondeu', 'qualificado']
+        && data.messageTemplate is string && data.messageTemplate.size() >= 3 && data.messageTemplate.size() <= 2000
+        && data.minDelaySec is number && data.minDelaySec >= 1 && data.minDelaySec <= 300
+        && data.maxDelaySec is number && data.maxDelaySec >= data.minDelaySec && data.maxDelaySec <= 600
+        && data.mode in ['real', 'simulacao']
+        && data.status in ['rascunho', 'em_execucao', 'concluida', 'pausada', 'erro']
+        && data.totalLeads is number && data.totalLeads >= 0 && data.totalLeads <= 10000
+        && data.sentCount is number && data.sentCount >= 0 && data.sentCount <= 10000
+        && data.failedCount is number && data.failedCount >= 0 && data.failedCount <= 10000
+        && (!('drawStrategy' in data) || data.drawStrategy in ['shuffle_no_repeat', 'random', 'round_robin'])
+        && (!('messagePool' in data) || (data.messagePool is list && data.messagePool.size() >= 1 && data.messagePool.size() <= 10 && data.messagePool[0] is string && data.messagePool[0].size() >= 3 && data.messagePool[0].size() <= 2000))
+        && (!('shuffleLeads' in data) || data.shuffleLeads is bool)
+        && (!('batchSize' in data) || (data.batchSize is number && data.batchSize >= 0 && data.batchSize <= 500))
+        && (!('batchPauseSec' in data) || (data.batchPauseSec is number && data.batchPauseSec >= 0 && data.batchPauseSec <= 1800))
+        && (!('simulateTyping' in data) || data.simulateTyping is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessageLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'instanceId', 'leadId', 'campaignId', 'leadName',
+          'phone', 'direction', 'body', 'status', 'errorMessage', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'instanceId', 'leadId', 'campaignId', 'leadName',
+          'phone', 'direction', 'body', 'status', 'errorMessage', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.instanceId)
+        && isValidId(data.leadId)
+        && data.campaignId is string && data.campaignId.size() <= 128
+        && data.leadName is string && data.leadName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.direction in ['outbound', 'inbound']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2500
+        && data.status in ['queued', 'sent', 'delivered', 'failed', 'received']
+        && data.errorMessage is string && data.errorMessage.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAutomationRule(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'enabled', 'triggerType', 'instanceId', 'targetStage',
+          'matchMode', 'keywords', 'waitMinutes', 'delayBeforeSendSec',
+          'maxExecutionsPerLead', 'cooldownMinutes', 'onlyBusinessHours',
+          'startHour', 'endHour', 'messageTemplate', 'nextStage', 'mode',
+          'triggeredCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'enabled', 'triggerType', 'instanceId', 'targetStage',
+          'matchMode', 'keywords', 'waitMinutes', 'delayBeforeSendSec',
+          'maxExecutionsPerLead', 'cooldownMinutes', 'onlyBusinessHours',
+          'startHour', 'endHour', 'messageTemplate', 'nextStage', 'mode',
+          'triggeredCount', 'createdAt', 'updatedAt',
+          'drawStrategy', 'messagePool'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.enabled is bool
+        && data.triggerType in ['on_reply', 'no_reply_timeout']
+        && isValidId(data.instanceId)
+        && data.targetStage in ['todos', 'novo', 'contatado', 'respondeu', 'qualificado']
+        && data.matchMode in ['any', 'contains_any', 'contains_all', 'not_contains']
+        && data.keywords is string && data.keywords.size() <= 500
+        && data.waitMinutes is number && data.waitMinutes >= 1 && data.waitMinutes <= 43200
+        && data.delayBeforeSendSec is number && data.delayBeforeSendSec >= 0 && data.delayBeforeSendSec <= 300
+        && data.maxExecutionsPerLead is number && data.maxExecutionsPerLead >= 1 && data.maxExecutionsPerLead <= 20
+        && data.cooldownMinutes is number && data.cooldownMinutes >= 0 && data.cooldownMinutes <= 10080
+        && data.onlyBusinessHours is bool
+        && data.startHour is number && data.startHour >= 0 && data.startHour <= 23
+        && data.endHour is number && data.endHour >= 0 && data.endHour <= 23
+        && data.messageTemplate is string && data.messageTemplate.size() >= 3 && data.messageTemplate.size() <= 2000
+        && (!('drawStrategy' in data) || data.drawStrategy in ['shuffle_no_repeat', 'random', 'round_robin'])
+        && (!('messagePool' in data) || (data.messagePool is list && data.messagePool.size() >= 1 && data.messagePool.size() <= 10 && data.messagePool[0] is string && data.messagePool[0].size() >= 3 && data.messagePool[0].size() <= 2000))
+        && data.nextStage in ['keep', 'novo', 'contatado', 'respondeu', 'qualificado', 'descartado']
+        && data.mode in ['real', 'simulacao']
+        && data.triggeredCount is number && data.triggeredCount >= 0 && data.triggeredCount <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutomationLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'automationId', 'automationName', 'triggerType',
+          'leadId', 'leadName', 'phone', 'instanceId',
+          'matchedContext', 'sentBody', 'status', 'errorMessage', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'automationId', 'automationName', 'triggerType',
+          'leadId', 'leadName', 'phone', 'instanceId',
+          'matchedContext', 'sentBody', 'status', 'errorMessage', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.automationId)
+        && data.automationName is string && data.automationName.size() >= 1 && data.automationName.size() <= 120
+        && data.triggerType in ['on_reply', 'no_reply_timeout']
+        && isValidId(data.leadId)
+        && data.leadName is string && data.leadName.size() >= 1 && data.leadName.size() <= 120
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && isValidId(data.instanceId)
+        && data.matchedContext is string && data.matchedContext.size() <= 300
+        && data.sentBody is string && data.sentBody.size() >= 1 && data.sentBody.size() <= 2500
+        && data.status in ['sent', 'simulated', 'failed']
+        && data.errorMessage is string && data.errorMessage.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'companyName', 'plan', 'dailyLimit', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /instances/{instanceId} {
+      allow get: if isVerifiedUser() && isValidId(instanceId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(instanceId)
+        && isValidWhatsAppInstance(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(instanceId)
+        && existing().ownerId == request.auth.uid
+        && isValidWhatsAppInstance(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'phoneNumber', 'pushName', 'lastError', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'engine', 'gatewayUrl', 'gatewayApiKey', 'gatewayInstanceName', 'dailyLimit', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sentToday', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(instanceId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /leads/{leadId} {
+      allow get: if isVerifiedUser() && isValidId(leadId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(leadId)
+        && existing().ownerId == request.auth.uid
+        && isValidLead(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'lastContactIso', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'company', 'role', 'stage', 'notes', 'mapsUrl', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(leadId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /campaigns/{campaignId} {
+      allow get: if isVerifiedUser() && isValidId(campaignId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(campaignId)
+        && isValidCampaign(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().instanceId == 'auto_rotate' ||
+          (
+            exists(/databases/$(database)/documents/instances/$(incoming().instanceId)) &&
+            get(/databases/$(database)/documents/instances/$(incoming().instanceId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(campaignId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'concluida'
+        && isValidCampaign(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().instanceId == 'auto_rotate' ||
+          (
+            exists(/databases/$(database)/documents/instances/$(incoming().instanceId)) &&
+            get(/databases/$(database)/documents/instances/$(incoming().instanceId)).data.ownerId == request.auth.uid
+          )
+        )
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sentCount', 'failedCount', 'totalLeads', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'instanceId', 'targetStage', 'messageTemplate', 'minDelaySec', 'maxDelaySec', 'mode', 'drawStrategy', 'messagePool', 'shuffleLeads', 'batchSize', 'batchPauseSec', 'simulateTyping', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser() && isValidId(campaignId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /messages/{messageId} {
+      allow get: if isVerifiedUser() && isValidId(messageId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidMessageLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/instances/$(incoming().instanceId))
+        && get(/databases/$(database)/documents/instances/$(incoming().instanceId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(messageId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'delivered'
+        && existing().status != 'received'
+        && isValidMessageLog(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'errorMessage']);
+      allow delete: if isVerifiedUser() && isValidId(messageId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /automations/{automationId} {
+      allow get: if isVerifiedUser() && isValidId(automationId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(automationId)
+        && isValidAutomationRule(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().instanceId == 'all' ||
+          (
+            exists(/databases/$(database)/documents/instances/$(incoming().instanceId)) &&
+            get(/databases/$(database)/documents/instances/$(incoming().instanceId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(automationId)
+        && existing().ownerId == request.auth.uid
+        && isValidAutomationRule(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().instanceId == 'all' ||
+          (
+            exists(/databases/$(database)/documents/instances/$(incoming().instanceId)) &&
+            get(/databases/$(database)/documents/instances/$(incoming().instanceId)).data.ownerId == request.auth.uid
+          )
+        )
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['triggeredCount', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'enabled', 'triggerType', 'instanceId', 'targetStage',
+            'matchMode', 'keywords', 'waitMinutes', 'delayBeforeSendSec',
+            'maxExecutionsPerLead', 'cooldownMinutes', 'onlyBusinessHours',
+            'startHour', 'endHour', 'messageTemplate', 'drawStrategy', 'messagePool',
+            'nextStage', 'mode', 'updatedAt'
+          ])
+        );
+      allow delete: if isVerifiedUser() && isValidId(automationId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /automationLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAutomationLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/automations/$(incoming().automationId))
+        && get(/databases/$(database)/documents/automations/$(incoming().automationId)).data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

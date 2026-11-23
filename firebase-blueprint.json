@@ -1,0 +1,523 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated SaaS workspace owner profile and prospecting plan configuration.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["starter", "escala"]
+        },
+        "dailyLimit": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "companyName", "plan", "dailyLimit", "createdAt", "updatedAt"]
+    },
+    "WhatsAppInstance": {
+      "title": "WhatsAppInstance",
+      "description": "Unofficial WhatsApp API connection instance (native Baileys multi-device or external gateway).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["baileys_native", "evolution_api", "wppconnect", "z_api"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["disconnected", "connecting", "qr_ready", "connected", "error"]
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pushName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gatewayUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "gatewayApiKey": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "gatewayInstanceName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "dailyLimit": {
+          "type": "number"
+        },
+        "sentToday": {
+          "type": "number"
+        },
+        "lastError": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "engine", "status", "phoneNumber", "pushName", "gatewayUrl", "gatewayApiKey", "gatewayInstanceName", "dailyLimit", "sentToday", "lastError", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "B2B prospecting contact in the customer pipeline.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["novo", "contatado", "respondeu", "qualificado", "descartado"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "mapsUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "lastContactIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "phone", "company", "role", "stage", "notes", "lastContactIso", "createdAt", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Automated WhatsApp prospecting cadence with anti-ban delay settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetStage": {
+          "type": "string",
+          "enum": ["todos", "novo", "contatado", "respondeu", "qualificado"]
+        },
+        "messageTemplate": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 2000
+        },
+        "minDelaySec": {
+          "type": "number"
+        },
+        "maxDelaySec": {
+          "type": "number"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["real", "simulacao"]
+        },
+        "drawStrategy": {
+          "type": "string",
+          "enum": ["shuffle_no_repeat", "random", "round_robin"]
+        },
+        "messagePool": {
+          "type": "array",
+          "description": "Up to 10 distinct message variations for anti-detection draw."
+        },
+        "shuffleLeads": {
+          "type": "boolean"
+        },
+        "batchSize": {
+          "type": "number"
+        },
+        "batchPauseSec": {
+          "type": "number"
+        },
+        "simulateTyping": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["rascunho", "em_execucao", "concluida", "pausada", "erro"]
+        },
+        "totalLeads": {
+          "type": "number"
+        },
+        "sentCount": {
+          "type": "number"
+        },
+        "failedCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "instanceId", "targetStage", "messageTemplate", "minDelaySec", "maxDelaySec", "mode", "status", "totalLeads", "sentCount", "failedCount", "createdAt", "updatedAt"]
+    },
+    "MessageLog": {
+      "title": "MessageLog",
+      "description": "Sent or received WhatsApp message record linked to a lead and instance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "leadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "campaignId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "leadName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["outbound", "inbound"]
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "sent", "delivered", "failed", "received"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "instanceId", "leadId", "campaignId", "leadName", "phone", "direction", "body", "status", "errorMessage", "createdAt"]
+    },
+    "AutomationRule": {
+      "title": "AutomationRule",
+      "description": "Event-driven WhatsApp automation rule triggered by customer reply or silence timeout.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "triggerType": {
+          "type": "string",
+          "enum": ["on_reply", "no_reply_timeout"]
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetStage": {
+          "type": "string",
+          "enum": ["todos", "novo", "contatado", "respondeu", "qualificado"]
+        },
+        "matchMode": {
+          "type": "string",
+          "enum": ["any", "contains_any", "contains_all", "not_contains"]
+        },
+        "keywords": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "waitMinutes": {
+          "type": "number"
+        },
+        "delayBeforeSendSec": {
+          "type": "number"
+        },
+        "maxExecutionsPerLead": {
+          "type": "number"
+        },
+        "cooldownMinutes": {
+          "type": "number"
+        },
+        "onlyBusinessHours": {
+          "type": "boolean"
+        },
+        "startHour": {
+          "type": "number"
+        },
+        "endHour": {
+          "type": "number"
+        },
+        "messageTemplate": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 2000
+        },
+        "drawStrategy": {
+          "type": "string",
+          "enum": ["shuffle_no_repeat", "random", "round_robin"]
+        },
+        "messagePool": {
+          "type": "array",
+          "description": "Up to 10 distinct message variations for automatic draw."
+        },
+        "nextStage": {
+          "type": "string",
+          "enum": ["keep", "novo", "contatado", "respondeu", "qualificado", "descartado"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["real", "simulacao"]
+        },
+        "triggeredCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId", "name", "enabled", "triggerType", "instanceId", "targetStage",
+        "matchMode", "keywords", "waitMinutes", "delayBeforeSendSec",
+        "maxExecutionsPerLead", "cooldownMinutes", "onlyBusinessHours",
+        "startHour", "endHour", "messageTemplate", "nextStage", "mode",
+        "triggeredCount", "createdAt", "updatedAt"
+      ]
+    },
+    "AutomationLog": {
+      "title": "AutomationLog",
+      "description": "Immutable execution audit log for triggered WhatsApp automation rules.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "automationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "automationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "triggerType": {
+          "type": "string",
+          "enum": ["on_reply", "no_reply_timeout"]
+        },
+        "leadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "leadName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchedContext": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sentBody": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "simulated", "failed"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId", "automationId", "automationName", "triggerType",
+        "leadId", "leadName", "phone", "instanceId",
+        "matchedContext", "sentBody", "status", "errorMessage", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User workspace profiles isolated by UID."
+    },
+    "/instances/{instanceId}": {
+      "schema": { "$ref": "#/entities/WhatsAppInstance" },
+      "description": "Unofficial WhatsApp API instances owned by users."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Prospecting leads owned by users."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Prospecting campaigns owned by users."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageLog" },
+      "description": "WhatsApp message dispatch and reply logs owned by users."
+    },
+    "/automations/{automationId}": {
+      "schema": { "$ref": "#/entities/AutomationRule" },
+      "description": "Reply and silence-timeout automation rules owned by users."
+    },
+    "/automationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AutomationLog" },
+      "description": "Execution logs for WhatsApp automations owned by users."
+    }
+  }
+}

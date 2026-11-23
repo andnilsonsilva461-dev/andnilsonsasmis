@@ -1,0 +1,6 @@
+{
+  "name": "CadenceZap",
+  "description": "Plataforma SaaS de prospecção B2B via WhatsApp com conexão por API não oficial (motor Baileys Multi-Device, Evolution API v2, WPPConnect e Z-API), cadências anti-ban e gestão de leads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

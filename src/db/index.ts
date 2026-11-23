@@ -1,0 +1,117 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool, type PoolClient } from 'pg';
+import * as schema from './schema.ts';
+
+declare global {
+  var _postgresPool: Pool | undefined;
+}
+
+const TRANSIENT_SQL_PATTERN =
+  /Connection terminated unexpectedly|Client has encountered a connection error|Cannot use a pool after calling end|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOENT|57P01|57P02|57P03|08006|08003/i;
+
+export function isTransientSqlError(err: unknown): boolean {
+  if (!err) return false;
+  const e = err as { code?: unknown; cause?: unknown };
+  const code = typeof e.code === 'string' ? e.code : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  if (TRANSIENT_SQL_PATTERN.test(code) || TRANSIENT_SQL_PATTERN.test(msg)) {
+    return true;
+  }
+  if (e.cause && e.cause !== err) {
+    return isTransientSqlError(e.cause);
+  }
+  return false;
+}
+
+const RETRY_DELAYS_MS = [400, 800, 1200, 1800, 2500];
+
+async function withSqlRetry<T>(fn: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (!isTransientSqlError(err) || attempt === RETRY_DELAYS_MS.length) {
+        throw err;
+      }
+      const delay = RETRY_DELAYS_MS[attempt];
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw lastError;
+}
+
+const guardedClients = new WeakSet<PoolClient>();
+
+function attachClientErrorGuard(client: PoolClient) {
+  if (guardedClients.has(client)) return;
+  guardedClients.add(client);
+  client.on('error', (err) => {
+    if (isTransientSqlError(err)) {
+      console.warn('SQL checked-out client transient disconnect:', err.message);
+      return;
+    }
+    console.error('Unexpected SQL client error:', err);
+  });
+}
+
+export const createPool = () => {
+  if (!global._postgresPool) {
+    const rawPool = new Pool({
+      host: process.env.SQL_HOST,
+      user: process.env.SQL_USER,
+      password: process.env.SQL_PASSWORD,
+      database: process.env.SQL_DB_NAME,
+      max: 6,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 15000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+    });
+
+    rawPool.on('error', (err) => {
+      if (isTransientSqlError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn('SQL idle pool client recycled:', msg);
+        return;
+      }
+      console.error('Unexpected error on idle SQL pool client:', err);
+    });
+
+    const originalQuery = rawPool.query.bind(rawPool) as (...args: unknown[]) => unknown;
+    (rawPool as unknown as { query: (...args: unknown[]) => unknown }).query = (
+      ...args: unknown[]
+    ) => {
+      if (typeof args[args.length - 1] === 'function') {
+        return originalQuery(...args);
+      }
+      return withSqlRetry(() => originalQuery(...args) as Promise<unknown>);
+    };
+
+    const originalConnect = rawPool.connect.bind(rawPool) as (...args: unknown[]) => unknown;
+    (rawPool as unknown as { connect: (...args: unknown[]) => unknown }).connect = (
+      ...args: unknown[]
+    ) => {
+      if (typeof args[0] === 'function') {
+        return originalConnect(...args);
+      }
+      return withSqlRetry(async () => {
+        const client = (await originalConnect(...args)) as PoolClient;
+        attachClientErrorGuard(client);
+        return client;
+      });
+    };
+
+    global._postgresPool = rawPool;
+  }
+  return global._postgresPool;
+};
+
+const pool = createPool();
+
+export async function ensureDatabaseReady(): Promise<void> {
+  await pool.query('SELECT 1');
+}
+
+export const db = drizzle(pool, { schema });
