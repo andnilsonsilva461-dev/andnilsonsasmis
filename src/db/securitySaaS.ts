@@ -1107,7 +1107,7 @@ export async function getAuditReportForUser(ownerUid: string): Promise<AuditRepo
       '3. Filas persistentes em PostgreSQL (campaign_queue_items) com processamento sequencial e retomada segura após reinicialização.',
       '4. Prevenção de mensagens duplicadas via dedupKey, idempotencyKey, lock atômico e deduplicação de eventos webhook.',
       '5. Tratamento de falhas, timeouts explícitos (12s–15s), reconexão controlada apenas em quedas transitórias e backoff exponencial.',
-      '6. Pausa automática diante de erros críticos (sessão deslogada, limite atingido ou falhas consecutivas >= 3) + botão PAUSAR TODOS OS ENVIOS.',
+      '6. Pausa automática diante de erros críticos retornados pelo provedor/WhatsApp (sessão deslogada, rate limit, bloqueio ou falhas consecutivas >= 3) + botão PAUSAR TODOS OS ENVIOS.',
       '7. Proteção contra execução simultânea de mensagens usando mutex exclusivo por instância (runWithInstanceLock) e por conversa.',
       '8. Isolamento estrito de sessões e dados entre clientes com autenticação e verificação de propriedade em todas as rotas.',
       '9. Registro detalhado de eventos, incidentes e erros de IA/envio consultável na Central de Segurança.',

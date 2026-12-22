@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   BellRing,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   MessageSquare,
   RefreshCw,
   Search,
@@ -65,32 +67,17 @@ interface NoticesSubTabProps {
 }
 
 const STATUS_BADGES: Record<AgentNoticeStatus, { label: string; variant: BadgeVariant }> = {
-  pending: {
-    label: 'Aguardando decisão',
-    variant: 'amber',
-  },
-  authorized: {
-    label: 'Autorizado p/ agente',
-    variant: 'green',
-  },
-  taken_over: {
-    label: 'Assumido por humano',
-    variant: 'blue',
-  },
-  rejected: {
-    label: 'Recusado',
-    variant: 'red',
-  },
-  resolved: {
-    label: 'Resolvido',
-    variant: 'gray',
-  },
+  pending: { label: 'Aguardando decisão', variant: 'amber' },
+  authorized: { label: 'Autorizado', variant: 'green' },
+  taken_over: { label: 'Assumido', variant: 'blue' },
+  rejected: { label: 'Recusado', variant: 'red' },
+  resolved: { label: 'Resolvido', variant: 'gray' },
 };
 
 const PRIORITY_BADGES: Record<AgentNoticePriority, { label: string; variant: BadgeVariant }> = {
-  alta: { label: 'Prioridade Alta', variant: 'red' },
-  media: { label: 'Prioridade Média', variant: 'amber' },
-  baixa: { label: 'Prioridade Baixa', variant: 'gray' },
+  alta: { label: 'Alta', variant: 'red' },
+  media: { label: 'Média', variant: 'amber' },
+  baixa: { label: 'Baixa', variant: 'gray' },
 };
 
 function formatDateTime(val: AgentNotice['createdAt']): string {
@@ -120,6 +107,7 @@ export function NoticesSubTab({
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(new Set());
   const [authorizingNoticeId, setAuthorizingNoticeId] = useState<string | null>(null);
   const [authNote, setAuthNote] = useState('');
   const [authPrice, setAuthPrice] = useState('');
@@ -165,6 +153,15 @@ export function NoticesSubTab({
       );
     });
   }, [notices, statusFilter, priorityFilter, searchQuery]);
+
+  function toggleHistory(id: string) {
+    setExpandedHistoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   function openAuthorizeForm(notice: AgentNotice) {
     const cfg = leadConfigs.find(
@@ -221,7 +218,7 @@ export function NoticesSubTab({
 
       setAuthorizingNoticeId(null);
       setFeedback(
-        `Autorização registrada para ${notice.companyName || notice.leadName}. O agente atuará estritamente dentro dos limites definidos.`
+        `Autorização registrada para ${notice.companyName || notice.leadName}.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao autorizar agente.');
@@ -257,25 +254,21 @@ export function NoticesSubTab({
 
   return (
     <div className="space-y-5">
-      {/* Header + 4-Cell Notice Telemetry + Controls */}
+      {/* Notification Center Toolbar + Counters */}
       <Card padding="none" className="overflow-hidden">
-        <div className="p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[#FEF3C7] text-[#D97706] dark:bg-amber-500/15 dark:text-amber-400">
-              <BellRing className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-[#090D16] dark:text-white tabular-nums font-display">
-                Central de Avisos Inteligentes ({pendingCount} pendente{pendingCount === 1 ? '' : 's'})
-              </h3>
-              <p className="mt-0.5 text-xs text-[#64748B] dark:text-slate-400">
-                Quando o agente identifica interesse real, pedido de desconto, condição especial ou algo fora do orçamento configurado, ele pausa apenas aquele lead e abre um aviso aqui para sua decisão.
-              </p>
-            </div>
+        <div className="p-5 flex flex-wrap items-center justify-between gap-4 border-b border-[#EAECF0] dark:border-slate-800">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-[#101828] dark:text-white">
+              Central de avisos e aprovações ({pendingCount} pendente{pendingCount === 1 ? '' : 's'})
+            </h3>
+            <p className="mt-0.5 text-xs text-[#667085] dark:text-slate-400">
+              Solicitações operacionais em que o agente pausou a conversa aguardando sua autorização ou tomada de frente.
+            </p>
           </div>
 
           <Button
             variant="secondary"
+            size="sm"
             disabled={refreshing}
             onClick={async () => {
               setRefreshing(true);
@@ -287,47 +280,45 @@ export function NoticesSubTab({
             }}
           >
             <RefreshCw
-              className={`h-[18px] w-[18px] stroke-[1.75] ${refreshing ? 'animate-spin' : ''}`}
+              className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>Atualizar avisos</span>
+            <span>Atualizar</span>
           </Button>
         </div>
 
-        {/* 4-cell Hairline Counters */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E5EB] dark:divide-slate-800 border-y border-[#E2E5EB] dark:border-slate-800 bg-[#F8F9FB] dark:bg-[#0D1321]">
-          <div className="px-4 py-2.5">
-            <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">Pendentes</p>
-            <p className="text-lg font-bold text-[#D97706] dark:text-amber-400 tabular-nums font-display">
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#EAECF0] dark:divide-slate-800 bg-[#F9FAFB] dark:bg-[#0E131D]">
+          <div className="px-4 py-3">
+            <p className="text-[11px] text-[#667085] dark:text-slate-400">Pendentes</p>
+            <p className="font-display text-lg font-semibold text-[#D97706] tabular-nums">
               {pendingCount}
             </p>
           </div>
-          <div className="px-4 py-2.5">
-            <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">Autorizados</p>
-            <p className="text-lg font-bold text-[#16A34A] dark:text-emerald-400 tabular-nums font-display">
+          <div className="px-4 py-3">
+            <p className="text-[11px] text-[#667085] dark:text-slate-400">Autorizados</p>
+            <p className="font-display text-lg font-semibold text-[#16A36A] tabular-nums">
               {summaryCounts.authorized}
             </p>
           </div>
-          <div className="px-4 py-2.5">
-            <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">Assumidos</p>
-            <p className="text-lg font-bold text-[#2563EB] dark:text-blue-400 tabular-nums font-display">
+          <div className="px-4 py-3">
+            <p className="text-[11px] text-[#667085] dark:text-slate-400">Assumidos</p>
+            <p className="font-display text-lg font-semibold text-[#2563EB] tabular-nums">
               {summaryCounts.takenOver}
             </p>
           </div>
-          <div className="px-4 py-2.5">
-            <p className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">Recusados</p>
-            <p className="text-lg font-bold text-[#090D16] dark:text-white tabular-nums font-display">
+          <div className="px-4 py-3">
+            <p className="text-[11px] text-[#667085] dark:text-slate-400">Recusados</p>
+            <p className="font-display text-lg font-semibold text-[#101828] dark:text-white tabular-nums">
               {summaryCounts.rejected}
             </p>
           </div>
         </div>
 
-        {/* Filter bar */}
-        <div className="p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="p-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#EAECF0] dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1">
             {[
               { id: 'pending' as const, label: `Pendentes (${pendingCount})` },
-              { id: 'all' as const, label: `Todos (${notices.length})` },
+              { id: 'all' as const, label: `Histórico completo (${notices.length})` },
               { id: 'authorized' as const, label: 'Autorizados' },
               { id: 'taken_over' as const, label: 'Assumidos' },
               { id: 'rejected' as const, label: 'Recusados' },
@@ -336,10 +327,10 @@ export function NoticesSubTab({
                 key={f.id}
                 type="button"
                 onClick={() => setStatusFilter(f.id)}
-                className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer tabular-nums ${
+                className={`rounded-[7px] px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer tabular-nums ${
                   statusFilter === f.id
-                    ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                    : 'border border-[#E2E5EB] bg-white text-[#475569] hover:bg-[#F8F9FB] hover:text-[#090D16] dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-300 dark:hover:text-white'
+                    ? 'bg-[#F2F4F7] text-[#101828] dark:bg-slate-800 dark:text-white'
+                    : 'text-[#667085] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400'
                 }`}
               >
                 {f.label}
@@ -352,7 +343,7 @@ export function NoticesSubTab({
               aria-label="Filtrar por prioridade"
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value as 'all' | AgentNoticePriority)}
-              className="w-auto min-w-[160px]"
+              className="w-auto min-w-[140px]"
             >
               <option value="all">Todas prioridades</option>
               <option value="alta">Prioridade Alta</option>
@@ -362,15 +353,15 @@ export function NoticesSubTab({
 
             <div className="relative">
               <Search
-                className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2"
+                className="h-3.5 w-3.5 text-[#98A2B3] absolute left-3 top-1/2 -translate-y-1/2"
                 aria-hidden="true"
               />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar lead, campanha ou motivo..."
-                className="h-9 rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] pl-9 pr-3 text-sm text-[#090D16] placeholder:text-[#94A3B8] focus:border-[#16A34A] focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-[#16A34A]/20 w-60 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-100 dark:placeholder:text-slate-500"
+                placeholder="Buscar lead ou motivo..."
+                className="h-9 rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] pl-8 pr-3 text-xs text-[#101828] placeholder:text-[#98A2B3] focus:border-[#16A36A] focus:bg-white focus:outline-none focus:ring-[3px] focus:ring-[#16A36A]/15 w-52 dark:border-slate-800 dark:bg-[#0B0F17] dark:text-slate-100"
               />
             </div>
           </div>
@@ -378,7 +369,6 @@ export function NoticesSubTab({
       </Card>
 
       {errorMsg && <Alert variant="error">{errorMsg}</Alert>}
-
       {feedback && (
         <Alert
           variant="success"
@@ -392,71 +382,62 @@ export function NoticesSubTab({
         </Alert>
       )}
 
-      {/* Notices List */}
       {filteredNotices.length === 0 ? (
         <EmptyState
-          icon={<BellRing className="h-6 w-6 stroke-[1.75]" aria-hidden="true" />}
+          icon={<BellRing className="h-5 w-5 stroke-[1.75]" aria-hidden="true" />}
           title="Nenhum aviso neste filtro"
-          description="Assim que um agente identificar interesse real em contratar, pedido de desconto, condição especial ou necessidade fora das permissões configuradas, o aviso aparecerá aqui."
+          description="Avisos aparecem quando o agente solicita aprovação de preço, desconto ou intervenção humana."
         />
       ) : (
-        <div className="space-y-4">
+        <Card padding="none" className="divide-y divide-[#EAECF0] dark:divide-slate-800 overflow-hidden">
           {filteredNotices.map((notice) => {
             const statusBadge = STATUS_BADGES[notice.status] || STATUS_BADGES.pending;
             const priorityBadge = PRIORITY_BADGES[notice.priority] || PRIORITY_BADGES.alta;
             const typeLabel = NOTICE_TYPE_LABELS[notice.noticeType] || notice.noticeType;
             const isBusy = busyNoticeId === notice.id;
             const isAuthorizingThis = authorizingNoticeId === notice.id;
+            const isHistoryOpen = expandedHistoryIds.has(notice.id);
 
             return (
-              <Card
+              <div
                 key={notice.id}
-                padding="none"
-                className={`overflow-hidden ${
+                className={`p-5 space-y-3.5 ${
                   notice.status === 'pending'
-                    ? 'border-[#FCD34D] dark:border-amber-700/60'
+                    ? 'bg-[#FFFBEB]/35 dark:bg-amber-950/10'
                     : ''
                 }`}
               >
-                {/* Top Metadata Row */}
-                <div className="p-5 flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-base font-bold text-[#090D16] dark:text-white font-display">
+                      <h4 className="text-sm font-semibold text-[#101828] dark:text-white">
                         {notice.companyName || notice.leadName}
                       </h4>
+                      <Badge variant={priorityBadge.variant}>Prioridade {priorityBadge.label}</Badge>
                       <Badge variant={statusBadge.variant}>{statusBadge.label}</Badge>
-                      <Badge variant={priorityBadge.variant}>{priorityBadge.label}</Badge>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B] dark:text-slate-400">
-                      <span>
-                        Contato: <strong className="text-[#090D16] dark:text-slate-200">{notice.leadName}</strong> (
-                        <span className="font-mono">{formatPhoneDisplay(notice.phone)}</span>)
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Campanha:{' '}
-                        <strong className="text-[#090D16] dark:text-slate-200">
-                          {notice.campaignName || 'Atendimento Direto'}
-                        </strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        Agente:{' '}
-                        <strong className="text-[#7C3AED] dark:text-violet-300">
-                          {notice.agentName || 'Agente IA'}
-                        </strong>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums font-mono">{formatDateTime(notice.createdAt)}</span>
-                    </div>
+                    <p className="text-xs text-[#667085] dark:text-slate-400">
+                      {notice.leadName} ·{' '}
+                      <span className="font-mono">{formatPhoneDisplay(notice.phone)}</span> · Agente{' '}
+                      <strong className="font-medium text-[#101828] dark:text-slate-200">
+                        {notice.agentName || 'IA'}
+                      </strong>{' '}
+                      · <span className="font-mono">{formatDateTime(notice.createdAt)}</span>
+                    </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
+                      onClick={() => onOpenConversation(notice.phone)}
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Conversa</span>
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="xs"
                       onClick={() =>
                         onOpenLeadConfig({
                           leadId: notice.leadId,
@@ -468,217 +449,200 @@ export function NoticesSubTab({
                       }
                     >
                       <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Orçamento &amp; Estratégia</span>
+                      <span>Orçamento</span>
                     </Button>
-
                     <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => onOpenConversation(notice.phone)}
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => toggleHistory(notice.id)}
                     >
-                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Ver conversa</span>
+                      <span>{isHistoryOpen ? 'Ocultar detalhes' : 'Detalhes'}</span>
+                      {isHistoryOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
                     </Button>
                   </div>
                 </div>
 
-                {/* Unified 2x2 Diagnostic Hairline Grid (no nested floating boxes) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-x divide-[#E2E5EB] dark:divide-slate-800 border-y border-[#E2E5EB] dark:border-slate-800 bg-[#F8F9FB] dark:bg-[#0D1321] text-xs">
-                  <div className="p-4 space-y-1">
-                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                      Situação · {typeLabel}
+                {/* Concise Summary */}
+                <div className="rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] px-4 py-3 text-xs space-y-1 dark:border-slate-800 dark:bg-[#0E131D]">
+                  <p className="font-medium text-[#101828] dark:text-white">
+                    {typeLabel}: <span className="font-normal text-[#344054] dark:text-slate-200">{notice.reason}</span>
+                  </p>
+                  {notice.suggestedNextAction && (
+                    <p className="text-[#667085] dark:text-slate-400">
+                      Sugestão: {notice.suggestedNextAction}
                     </p>
-                    <p className="text-[#090D16] dark:text-white font-semibold leading-relaxed">
-                      {notice.reason}
-                    </p>
-                    {notice.requestedActionDetails &&
-                      notice.requestedActionDetails !== notice.reason && (
-                        <p className="text-[#475569] dark:text-slate-400">
-                          Pedido: <span className="text-[#090D16] dark:text-slate-200">{notice.requestedActionDetails}</span>
-                        </p>
-                      )}
-                  </div>
-
-                  <div className="p-4 space-y-1">
-                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                      Necessidade Identificada
-                    </p>
-                    <p className="text-[#090D16] dark:text-slate-200 leading-relaxed">
-                      {notice.identifiedNeed || 'Em levantamento consultivo'}
-                    </p>
-                  </div>
-
-                  <div className="p-4 space-y-1">
-                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                      Resumo da Conversa
-                    </p>
-                    <p className="text-[#475569] dark:text-slate-300 leading-relaxed">
-                      {notice.conversationSummary || 'Histórico disponível na aba Conversas.'}
-                    </p>
-                  </div>
-
-                  <div className="p-4 space-y-1">
-                    <p className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
-                      Próxima Ação Sugerida
-                    </p>
-                    <p className="text-[#090D16] dark:text-slate-200 leading-relaxed">
-                      {notice.suggestedNextAction ||
-                        'Autorizar condições dentro do orçamento ou assumir a conversa.'}
-                    </p>
-                  </div>
+                  )}
                 </div>
 
-                {/* Footer Actions / Scoped Authorization */}
-                <div className="p-5 space-y-4">
-                  {notice.status === 'authorized' && notice.authorizationNote && (
-                    <Alert
-                      variant="success"
-                      icon={<ShieldCheck className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />}
-                      title={`Autorizado por ${notice.authorizedBy || 'Responsável'} em ${formatDateTime(notice.authorizedAt)}`}
-                    >
-                      {notice.authorizationNote}
-                    </Alert>
-                  )}
+                {isHistoryOpen && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-[8px] border border-[#EAECF0] bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-[#111622]">
+                    <div>
+                      <p className="text-[11px] font-medium text-[#667085]">Necessidade identificada</p>
+                      <p className="mt-0.5 text-[#101828] dark:text-slate-200">
+                        {notice.identifiedNeed || 'Em levantamento consultivo'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-medium text-[#667085]">Resumo da conversa</p>
+                      <p className="mt-0.5 text-[#475467] dark:text-slate-300">
+                        {notice.conversationSummary || 'Histórico disponível no Inbox.'}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
-                  {notice.status === 'pending' && (
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <Button
-                          variant="primary"
-                          disabled={isBusy}
-                          onClick={() =>
-                            isAuthorizingThis ? setAuthorizingNoticeId(null) : openAuthorizeForm(notice)
-                          }
-                        >
-                          <CheckCircle2 className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
-                          <span>Autorizar agente</span>
-                        </Button>
+                {notice.status === 'authorized' && notice.authorizationNote && (
+                  <Alert
+                    variant="success"
+                    icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
+                    title={`Autorizado por ${notice.authorizedBy || 'Responsável'} em ${formatDateTime(notice.authorizedAt)}`}
+                  >
+                    {notice.authorizationNote}
+                  </Alert>
+                )}
 
-                        <Button
-                          variant="secondary"
-                          disabled={isBusy}
-                          onClick={() => handleTakeover(notice)}
-                        >
-                          <UserCheck className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
-                          <span>Assumir conversa</span>
-                        </Button>
-                      </div>
-
+                {notice.status === 'pending' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
-                        variant="outline"
+                        variant="primary"
                         size="sm"
                         disabled={isBusy}
-                        onClick={() => handleReject(notice)}
+                        onClick={() =>
+                          isAuthorizingThis ? setAuthorizingNoticeId(null) : openAuthorizeForm(notice)
+                        }
                       >
-                        <XCircle className="h-4 w-4" aria-hidden="true" />
-                        <span>Recusar solicitação</span>
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Autorizar agente</span>
+                      </Button>
+
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => handleTakeover(notice)}
+                      >
+                        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Assumir conversa</span>
                       </Button>
                     </div>
-                  )}
 
-                  {isAuthorizingThis && notice.status === 'pending' && (
-                    <div className="rounded-[10px] border border-[#BBF7D0] bg-[#F0FDF4] dark:border-emerald-700/60 dark:bg-emerald-950/20 p-4 space-y-4">
-                      <div className="flex items-start gap-2.5">
-                        <AlertTriangle
-                          className="h-[18px] w-[18px] text-[#D97706] shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                        <div className="text-xs">
-                          <p className="font-semibold text-[#090D16] dark:text-white">
-                            Autorização com Escopo Definido (não libera permissões ilimitadas)
-                          </p>
-                          <p className="text-[#475569] dark:text-slate-400 mt-0.5">
-                            Defina exatamente o que o agente pode oferecer ou fazer neste caso. Qualquer pedido fora deste escopo gerará um novo aviso.
-                          </p>
-                        </div>
-                      </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={isBusy}
+                      onClick={() => handleReject(notice)}
+                    >
+                      <XCircle className="h-3.5 w-3.5 text-[#DC2626]" aria-hidden="true" />
+                      <span>Recusar</span>
+                    </Button>
+                  </div>
+                )}
 
-                      <Textarea
-                        label="Instrução / Limite autorizado para esta ação"
-                        rows={2}
-                        value={authNote}
-                        onChange={(e) => setAuthNote(e.target.value)}
-                        placeholder="Ex: Pode apresentar o valor de R$ 1.290 com até 10% de desconto no PIX à vista, sem parcelamento acima de 3x."
-                      />
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                        <Input
-                          label="Valor autorizado (R$)"
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={authPrice}
-                          onChange={(e) => setAuthPrice(e.target.value)}
-                          placeholder="Ex: 1290"
-                        />
-                        <Input
-                          label="Desconto máx (%)"
-                          type="number"
-                          min={0}
-                          max={100}
-                          step="0.5"
-                          value={authDiscount}
-                          onChange={(e) => setAuthDiscount(e.target.value)}
-                          placeholder="Ex: 10"
-                        />
-                        <Input
-                          label="Pagamento autorizado"
-                          type="text"
-                          value={authPaymentTerms}
-                          onChange={(e) => setAuthPaymentTerms(e.target.value)}
-                          placeholder="Ex: PIX ou Cartão"
-                        />
-                        <Input
-                          label="Parcelamento máx"
-                          type="text"
-                          value={authInstallments}
-                          onChange={(e) => setAuthInstallments(e.target.value)}
-                          placeholder="Ex: Até 3x sem juros"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-[#475569] dark:text-slate-300">
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={applyToLeadConfig}
-                            onChange={(e) => setApplyToLeadConfig(e.target.checked)}
-                            className="accent-[#16A34A]"
-                          />
-                          <span>Salvar estes valores no orçamento deste lead</span>
-                        </label>
-
-                        <label className="inline-flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={sendImmediateReply}
-                            onChange={(e) => setSendImmediateReply(e.target.checked)}
-                            className="accent-[#16A34A]"
-                          />
-                          <span>Enviar resposta do agente agora no WhatsApp dentro deste limite</span>
-                        </label>
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2">
-                        <Button variant="secondary" onClick={() => setAuthorizingNoticeId(null)}>
-                          Cancelar
-                        </Button>
-                        <Button
-                          variant="primary"
-                          disabled={isBusy}
-                          onClick={() => submitAuthorization(notice)}
-                        >
-                          <ShieldCheck className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
-                          <span>{isBusy ? 'Autorizando...' : 'Confirmar Autorização do Agente'}</span>
-                        </Button>
+                {isAuthorizingThis && notice.status === 'pending' && (
+                  <div className="rounded-[9px] border border-[#A7F3D0] bg-[#ECFDF5]/60 dark:border-emerald-800/60 dark:bg-emerald-950/20 p-4 space-y-3.5">
+                    <div className="flex items-start gap-2 text-xs">
+                      <AlertTriangle className="h-4 w-4 text-[#D97706] shrink-0 mt-0.5" aria-hidden="true" />
+                      <div>
+                        <p className="font-semibold text-[#101828] dark:text-white">
+                          Autorização com escopo limitado
+                        </p>
+                        <p className="text-[#667085] dark:text-slate-400">
+                          Defina os valores e condições que o agente está autorizado a oferecer neste lead.
+                        </p>
                       </div>
                     </div>
-                  )}
-                </div>
-              </Card>
+
+                    <Textarea
+                      label="Instrução autorizada"
+                      rows={2}
+                      value={authNote}
+                      onChange={(e) => setAuthNote(e.target.value)}
+                      placeholder="Ex: Pode apresentar R$ 1.290 com até 10% no PIX."
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <Input
+                        label="Valor autorizado (R$)"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={authPrice}
+                        onChange={(e) => setAuthPrice(e.target.value)}
+                        placeholder="1290"
+                      />
+                      <Input
+                        label="Desconto máx (%)"
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.5"
+                        value={authDiscount}
+                        onChange={(e) => setAuthDiscount(e.target.value)}
+                        placeholder="10"
+                      />
+                      <Input
+                        label="Pagamento"
+                        type="text"
+                        value={authPaymentTerms}
+                        onChange={(e) => setAuthPaymentTerms(e.target.value)}
+                        placeholder="PIX ou Cartão"
+                      />
+                      <Input
+                        label="Parcelamento"
+                        type="text"
+                        value={authInstallments}
+                        onChange={(e) => setAuthInstallments(e.target.value)}
+                        placeholder="Até 3x sem juros"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-[#475467] dark:text-slate-300">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={applyToLeadConfig}
+                          onChange={(e) => setApplyToLeadConfig(e.target.checked)}
+                          className="accent-[#16A36A]"
+                        />
+                        <span>Salvar no orçamento deste lead</span>
+                      </label>
+
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sendImmediateReply}
+                          onChange={(e) => setSendImmediateReply(e.target.checked)}
+                          className="accent-[#16A36A]"
+                        />
+                        <span>Responder agora no WhatsApp</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => setAuthorizingNoticeId(null)}>
+                        Cancelar
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => submitAuthorization(notice)}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isBusy ? 'Autorizando...' : 'Confirmar autorização'}</span>
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             );
           })}
-        </div>
+        </Card>
       )}
     </div>
   );

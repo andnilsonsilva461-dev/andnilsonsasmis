@@ -104,27 +104,27 @@ export function AccessGateScreen({
   }
 
   return (
-    <div className="min-h-screen bg-[#F3F4F6] text-[#090D16] flex flex-col dark:bg-[#0A0F1A] dark:text-slate-100">
-      <header className="h-16 border-b border-[#E2E5EB] bg-white px-6 flex items-center dark:border-slate-800 dark:bg-[#101726]">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#101828] flex flex-col dark:bg-[#0B0F17] dark:text-slate-100">
+      <header className="h-16 border-b border-[#EAECF0] bg-white px-6 flex items-center dark:border-slate-800 dark:bg-[#111622]">
         <div className="mx-auto flex w-full max-w-[960px] items-center justify-between gap-8">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <img
               src="/assets/aistudio/outvance_2f0c123e.jpeg"
               alt="Outvance"
               referrerPolicy="no-referrer"
-              className="h-8 w-8 rounded-[8px] object-cover border border-[#E2E5EB] shrink-0 dark:border-slate-700"
+              className="h-8 w-8 rounded-[8px] object-cover border border-[#EAECF0] shrink-0 dark:border-slate-700"
             />
-            <span className="font-display text-base font-bold tracking-tight text-[#090D16] dark:text-white">
+            <span className="font-display text-base font-bold tracking-tight text-[#101828] dark:text-white">
               Outvance
             </span>
           </div>
 
           <div className="flex items-center gap-4 min-w-0">
-            <span className="hidden sm:inline font-mono text-xs text-[#64748B] truncate max-w-[260px] dark:text-slate-400">
+            <span className="hidden sm:inline font-mono text-xs text-[#667085] truncate max-w-[260px] dark:text-slate-400">
               {userEmail}
             </span>
             <Button type="button" variant="secondary" size="sm" onClick={onSignOut}>
-              <LogOut className="h-4 w-4 text-[#64748B]" aria-hidden="true" />
+              <LogOut className="h-4 w-4 text-[#667085]" aria-hidden="true" />
               <span>Sair da conta</span>
             </Button>
           </div>
@@ -141,14 +141,14 @@ export function AccessGateScreen({
                 </div>
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="font-display text-2xl font-bold tracking-tight text-[#090D16] [text-wrap:balance] dark:text-white">
+                    <h1 className="font-display text-2xl font-bold tracking-tight text-[#101828] [text-wrap:balance] dark:text-white">
                       Seu cadastro está em análise
                     </h1>
                     <Badge variant="amber">Pendente</Badge>
                   </div>
-                  <p className="text-sm text-[#475569] leading-relaxed dark:text-slate-300">
+                  <p className="text-sm text-[#475467] leading-relaxed dark:text-slate-300">
                     Seu acesso ao sistema só será liberado após a confirmação de{' '}
-                    <span className="font-semibold text-[#090D16] dark:text-white">
+                    <span className="font-semibold text-[#101828] dark:text-white">
                       {ownerEmail}
                     </span>{' '}
                     dentro do Painel Admin.
@@ -157,34 +157,34 @@ export function AccessGateScreen({
               </div>
 
               {accessRequest && (
-                <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] divide-y sm:divide-y-0 grid grid-cols-1 sm:grid-cols-2 text-xs overflow-hidden dark:border-slate-800 dark:bg-[#0D1321] dark:divide-slate-800">
-                  <div className="p-3.5 sm:border-b sm:border-r border-[#E2E5EB] dark:border-slate-800">
-                    <span className="text-[#64748B] block dark:text-slate-400">
+                <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] divide-y sm:divide-y-0 grid grid-cols-1 sm:grid-cols-2 text-xs overflow-hidden dark:border-slate-800 dark:bg-[#0E131D] dark:divide-slate-800">
+                  <div className="p-3.5 sm:border-b sm:border-r border-[#EAECF0] dark:border-slate-800">
+                    <span className="text-[#667085] block dark:text-slate-400">
                       Nome completo
                     </span>
-                    <span className="font-semibold text-[#090D16] dark:text-white">
+                    <span className="font-semibold text-[#101828] dark:text-white">
                       {accessRequest.fullName}
                     </span>
                   </div>
-                  <div className="p-3.5 sm:border-b border-[#E2E5EB] dark:border-slate-800">
-                    <span className="text-[#64748B] block dark:text-slate-400">
+                  <div className="p-3.5 sm:border-b border-[#EAECF0] dark:border-slate-800">
+                    <span className="text-[#667085] block dark:text-slate-400">
                       Empresa / Agência
                     </span>
-                    <span className="font-semibold text-[#090D16] dark:text-slate-200">
+                    <span className="font-semibold text-[#101828] dark:text-slate-200">
                       {accessRequest.companyName}
                     </span>
                   </div>
-                  <div className="p-3.5 sm:border-r border-[#E2E5EB] dark:border-slate-800">
-                    <span className="text-[#64748B] block dark:text-slate-400">WhatsApp</span>
-                    <span className="font-mono font-semibold text-[#090D16] dark:text-slate-200">
+                  <div className="p-3.5 sm:border-r border-[#EAECF0] dark:border-slate-800">
+                    <span className="text-[#667085] block dark:text-slate-400">WhatsApp</span>
+                    <span className="font-mono font-semibold text-[#101828] dark:text-slate-200">
                       {accessRequest.whatsapp}
                     </span>
                   </div>
                   <div className="p-3.5">
-                    <span className="text-[#64748B] block dark:text-slate-400">
+                    <span className="text-[#667085] block dark:text-slate-400">
                       Plano solicitado
                     </span>
-                    <span className="font-semibold text-[#090D16] dark:text-white">
+                    <span className="font-semibold text-[#101828] dark:text-white">
                       {accessRequest.requestedPlan === 'escala'
                         ? 'Plano Escala (R$ 349/mês)'
                         : 'Plano Pro (R$ 149/mês)'}
@@ -209,9 +209,9 @@ export function AccessGateScreen({
 
                 <a
                   href={buildMailtoHref()}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#E2E5EB] bg-white px-4 text-sm font-medium text-[#090D16] hover:bg-[#F8F9FB] transition-colors duration-150 dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#EAECF0] bg-white px-4 text-sm font-medium text-[#101828] hover:bg-[#F9FAFB] transition-colors duration-150 dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
-                  <Mail className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+                  <Mail className="h-4 w-4 text-[#475467]" aria-hidden="true" />
                   <span>Enviar e-mail ao proprietário</span>
                 </a>
 
@@ -235,12 +235,12 @@ export function AccessGateScreen({
                 </div>
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="font-display text-2xl font-bold tracking-tight text-[#090D16] [text-wrap:balance] dark:text-white">
+                    <h1 className="font-display text-2xl font-bold tracking-tight text-[#101828] [text-wrap:balance] dark:text-white">
                       Solicitação de acesso recusada
                     </h1>
                     <Badge variant="red">Recusada</Badge>
                   </div>
-                  <p className="text-sm text-[#475569] leading-relaxed dark:text-slate-300">
+                  <p className="text-sm text-[#475467] leading-relaxed dark:text-slate-300">
                     Seu pedido anterior não foi aprovado pelo administrador ({ownerEmail}). Você pode revisar seus dados e enviar uma nova solicitação ou entrar em contato.
                   </p>
                 </div>
@@ -258,9 +258,9 @@ export function AccessGateScreen({
 
                 <a
                   href={buildMailtoHref()}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#E2E5EB] bg-white px-4 text-sm font-medium text-[#090D16] hover:bg-[#F8F9FB] transition-colors duration-150 dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[#EAECF0] bg-white px-4 text-sm font-medium text-[#101828] hover:bg-[#F9FAFB] transition-colors duration-150 dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
-                  <Mail className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+                  <Mail className="h-4 w-4 text-[#475467]" aria-hidden="true" />
                   <span>Falar com {ownerEmail}</span>
                 </a>
               </div>
@@ -274,12 +274,12 @@ export function AccessGateScreen({
                   <ShieldAlert className="h-5 w-5 stroke-[1.75]" aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
-                  <h1 className="font-display text-2xl font-bold tracking-tight text-[#090D16] [text-wrap:balance] dark:text-white">
+                  <h1 className="font-display text-2xl font-bold tracking-tight text-[#101828] [text-wrap:balance] dark:text-white">
                     Complete seu cadastro para acessar o painel
                   </h1>
-                  <p className="text-sm text-[#475569] leading-relaxed dark:text-slate-300">
+                  <p className="text-sm text-[#475467] leading-relaxed dark:text-slate-300">
                     O acesso à Outvance é restrito. Preencha seu cadastro abaixo para enviá-lo automaticamente à fila de aprovação de{' '}
-                    <span className="font-semibold text-[#090D16] dark:text-white">
+                    <span className="font-semibold text-[#101828] dark:text-white">
                       {ownerEmail}
                     </span>
                     .
@@ -305,7 +305,7 @@ export function AccessGateScreen({
                     type="email"
                     value={userEmail}
                     disabled
-                    className="bg-[#F8F9FB] text-[#64748B] cursor-not-allowed dark:bg-[#0D1321]"
+                    className="bg-[#F9FAFB] text-[#667085] cursor-not-allowed dark:bg-[#0E131D]"
                   />
 
                   <Input
@@ -330,7 +330,7 @@ export function AccessGateScreen({
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[#475569] dark:text-slate-300">
+                  <label className="block text-xs font-medium text-[#475467] dark:text-slate-300">
                     Plano desejado
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -339,14 +339,14 @@ export function AccessGateScreen({
                       onClick={() => setRequestedPlan('pro')}
                       className={`rounded-[10px] border px-4 py-3 text-left transition-colors duration-150 cursor-pointer ${
                         requestedPlan === 'pro'
-                          ? 'border-[#090D16] bg-[#F8F9FB] text-[#090D16] dark:border-white dark:bg-[#0D1321] dark:text-white'
-                          : 'border-[#E2E5EB] bg-white text-[#475569] hover:border-slate-300 dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300'
+                          ? 'border-[#16A36A] bg-[#ECFDF5]/60 text-[#101828] dark:border-emerald-500 dark:bg-[#16A36A]/10 dark:text-white'
+                          : 'border-[#EAECF0] bg-white text-[#475467] hover:border-slate-300 dark:border-slate-700 dark:bg-[#111622] dark:text-slate-300'
                       }`}
                     >
-                      <span className="block text-sm font-bold text-[#090D16] dark:text-white">
+                      <span className="block text-sm font-bold text-[#101828] dark:text-white">
                         Plano Pro · R$ 149/mês
                       </span>
-                      <span className="block text-xs text-[#64748B] font-mono tabular-nums dark:text-slate-400">
+                      <span className="block text-xs text-[#667085] font-mono tabular-nums dark:text-slate-400">
                         3 conexões · 5.000 leads
                       </span>
                     </button>
@@ -356,14 +356,14 @@ export function AccessGateScreen({
                       onClick={() => setRequestedPlan('escala')}
                       className={`rounded-[10px] border px-4 py-3 text-left transition-colors duration-150 cursor-pointer ${
                         requestedPlan === 'escala'
-                          ? 'border-[#090D16] bg-[#F8F9FB] text-[#090D16] dark:border-white dark:bg-[#0D1321] dark:text-white'
-                          : 'border-[#E2E5EB] bg-white text-[#475569] hover:border-slate-300 dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300'
+                          ? 'border-[#16A36A] bg-[#ECFDF5]/60 text-[#101828] dark:border-emerald-500 dark:bg-[#16A36A]/10 dark:text-white'
+                          : 'border-[#EAECF0] bg-white text-[#475467] hover:border-slate-300 dark:border-slate-700 dark:bg-[#111622] dark:text-slate-300'
                       }`}
                     >
-                      <span className="block text-sm font-bold text-[#090D16] dark:text-white">
+                      <span className="block text-sm font-bold text-[#101828] dark:text-white">
                         Plano Escala · R$ 349/mês
                       </span>
-                      <span className="block text-xs text-[#64748B] font-mono tabular-nums dark:text-slate-400">
+                      <span className="block text-xs text-[#667085] font-mono tabular-nums dark:text-slate-400">
                         10 conexões · 25.000 leads
                       </span>
                     </button>

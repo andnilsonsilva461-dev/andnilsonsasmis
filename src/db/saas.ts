@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   accessRequests,
@@ -13,6 +13,9 @@ import {
   leadAiConfigs,
   leadDecisionLogs,
   leads,
+  legalClients,
+  legalConsultations,
+  legalProcessConfigs,
   messageLogs,
   messageTemplates,
   users,
@@ -20,13 +23,43 @@ import {
 } from './schema.ts';
 import { getPlanConfig, type SaaSPlanId } from '../lib/plans.ts';
 import { SEED_MESSAGE_TEMPLATES } from '../lib/seedTemplates.ts';
-import { extractTemplateVariables } from '../lib/spintax.ts';
+import { extractTemplateVariables, normalizePhoneBR } from '../lib/spintax.ts';
+import {
+  formatCnjProcess,
+  formatTribunalDisplay,
+  isLegalProcessExclusiveUser,
+  normalizeCpf,
+  normalizeProcessDigits,
+  normalizeTribunalSlug,
+} from '../lib/legalProcess.ts';
 
 export const ADMIN_EMAIL = (
   process.env.ADMIN_EMAIL || 'andnilsoncorporativopg@gmail.com'
 )
   .trim()
   .toLowerCase();
+
+const DEFAULT_ADMIN_EMAILS = [
+  'andnilsoncorporativopg@gmail.com',
+  'andnilsonsilva461@gmail.com',
+  'arthur.acorrea22@gmail.com',
+];
+
+export const ADMIN_EMAILS: string[] = Array.from(
+  new Set([
+    ADMIN_EMAIL,
+    ...DEFAULT_ADMIN_EMAILS,
+    ...(process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean),
+  ])
+);
+
+export function isAdminEmail(email?: string | null): boolean {
+  const normalized = normalizeEmail(email || '');
+  return Boolean(normalized && ADMIN_EMAILS.includes(normalized));
+}
 
 export class QuotaExceededError extends Error {
   public readonly statusCode = 403;
@@ -68,8 +101,11 @@ export async function getOrCreateUser(
 ) {
   try {
     const safeEmail = normalizeEmail(email || 'user@outvance.app');
-    const isAdmin = safeEmail === ADMIN_EMAIL;
     const safeName = (displayName || safeEmail.split('@')[0] || 'Operador').slice(0, 120);
+
+    const existingUsers = await db.select().from(users).where(eq(users.uid, uid));
+    const existing = existingUsers[0] || null;
+    const isAdmin = isAdminEmail(safeEmail) || existing?.role === 'admin';
 
     const existingReqRows = await db
       .select()
@@ -85,7 +121,8 @@ export async function getOrCreateUser(
         .where(eq(accessRequests.id, latestReq.id));
     }
 
-    const planId: SaaSPlanId = latestReq?.requestedPlan === 'escala' ? 'escala' : 'pro';
+    const planId: SaaSPlanId =
+      isAdmin || latestReq?.requestedPlan === 'escala' ? 'escala' : 'pro';
     const initialPlan = getPlanConfig(planId);
     const derivedRole = isAdmin ? 'admin' : 'user';
     const derivedAccessStatus = isAdmin
@@ -93,9 +130,6 @@ export async function getOrCreateUser(
       : latestReq
         ? latestReq.status
         : 'unregistered';
-
-    const existingUsers = await db.select().from(users).where(eq(users.uid, uid));
-    const existing = existingUsers[0] || null;
 
     if (!existing) {
       const inserted = await db
@@ -117,8 +151,11 @@ export async function getOrCreateUser(
           maxLeads: initialPlan.maxLeads,
           maxAutomations: initialPlan.maxAutomations,
         })
+        .onConflictDoNothing()
         .returning();
-      return inserted[0];
+      if (inserted[0]) return inserted[0];
+      const [refetched] = await db.select().from(users).where(eq(users.uid, uid));
+      if (refetched) return refetched;
     }
 
     const nextAccessStatus = isAdmin
@@ -127,11 +164,11 @@ export async function getOrCreateUser(
         ? latestReq.status
         : existing.accessStatus || 'unregistered';
     const nextPlanId: SaaSPlanId =
-      latestReq?.status === 'approved' && latestReq.requestedPlan === 'escala'
+      isAdmin ||
+      (latestReq?.status === 'approved' && latestReq.requestedPlan === 'escala') ||
+      existing.plan === 'escala'
         ? 'escala'
-        : existing.plan === 'escala'
-          ? 'escala'
-          : 'pro';
+        : 'pro';
     const planCfg = getPlanConfig(nextPlanId);
 
     const [updated] = await db
@@ -169,7 +206,7 @@ export async function getOrCreateUser(
 export async function getUserAccessState(uid: string, email: string) {
   try {
     const safeEmail = normalizeEmail(email || '');
-    if (safeEmail === ADMIN_EMAIL) {
+    if (isAdminEmail(safeEmail)) {
       return { role: 'admin' as const, accessStatus: 'approved' as const };
     }
 
@@ -311,13 +348,20 @@ export async function getSaaSBootstrapData(
         agentNotices: [],
         leadAiConfigs: [],
         leadDecisionLogs: [],
+        legalProcessConfig: null,
+        legalClients: [],
+        legalConsultations: [],
       };
     }
 
-    await Promise.all([
-      ensureDefaultAgentsForUser(uid),
-      ensureDefaultTemplatesForUser(uid),
-    ]);
+    const seededKey = uid;
+    if (!seededDefaultsForUid.has(seededKey)) {
+      await Promise.all([
+        ensureDefaultAgentsForUser(uid),
+        ensureDefaultTemplatesForUser(uid),
+      ]);
+      seededDefaultsForUid.add(seededKey);
+    }
 
     const [
       instanceRows,
@@ -354,7 +398,8 @@ export async function getSaaSBootstrapData(
         .select()
         .from(messageLogs)
         .where(eq(messageLogs.ownerUid, uid))
-        .orderBy(desc(messageLogs.createdAt)),
+        .orderBy(desc(messageLogs.createdAt))
+        .limit(600),
       db
         .select()
         .from(automations)
@@ -364,7 +409,8 @@ export async function getSaaSBootstrapData(
         .select()
         .from(automationLogs)
         .where(eq(automationLogs.ownerUid, uid))
-        .orderBy(desc(automationLogs.createdAt)),
+        .orderBy(desc(automationLogs.createdAt))
+        .limit(400),
       db
         .select()
         .from(aiAgents)
@@ -379,7 +425,8 @@ export async function getSaaSBootstrapData(
         .select()
         .from(aiAgentErrorLogs)
         .where(eq(aiAgentErrorLogs.ownerUid, uid))
-        .orderBy(desc(aiAgentErrorLogs.createdAt)),
+        .orderBy(desc(aiAgentErrorLogs.createdAt))
+        .limit(100),
       db
         .select()
         .from(agentNotices)
@@ -394,7 +441,8 @@ export async function getSaaSBootstrapData(
         .select()
         .from(leadDecisionLogs)
         .where(eq(leadDecisionLogs.ownerUid, uid))
-        .orderBy(desc(leadDecisionLogs.createdAt)),
+        .orderBy(desc(leadDecisionLogs.createdAt))
+        .limit(200),
       db
         .select()
         .from(messageTemplates)
@@ -436,6 +484,15 @@ export async function getSaaSBootstrapData(
 
     const sentTodayTotal = instanceRows.reduce((acc, item) => acc + (item.sentToday || 0), 0);
 
+    const isExclusiveLegal = isLegalProcessExclusiveUser(safeEmail);
+    const [legalProcessConfig, legalClientRows, legalConsultationRows] = isExclusiveLegal
+      ? await Promise.all([
+          getLegalProcessConfigForUser(uid),
+          listLegalClientsForUser(uid),
+          listLegalConsultationsForUser(uid),
+        ])
+      : [null, [], []];
+
     return {
       profile,
       accessRequest,
@@ -456,15 +513,107 @@ export async function getSaaSBootstrapData(
       messageTemplates: enrichedTemplates,
       aiAgents: aiAgentRows,
       aiLeadSessions: aiSessionRows,
-      aiAgentErrors: aiErrorRows.slice(0, 100),
+      aiAgentErrors: aiErrorRows,
       agentNotices: agentNoticeRows,
       leadAiConfigs: leadAiConfigRows,
-      leadDecisionLogs: leadDecisionLogRows.slice(0, 200),
+      leadDecisionLogs: leadDecisionLogRows,
+      legalProcessConfig: legalProcessConfig
+        ? {
+            ...legalProcessConfig,
+            datajudConfigured: Boolean((process.env.DATAJUD_API_KEY || '').trim()),
+          }
+        : null,
+      legalClients: legalClientRows,
+      legalConsultations: legalConsultationRows,
     };
   } catch (error) {
     console.error('Database query failed in getSaaSBootstrapData:', error);
     throw new Error('Falha ao carregar os dados da sua conta.', { cause: error });
   }
+}
+
+const seededDefaultsForUid = new Set<string>();
+
+export async function getAiWorkspaceSyncData(uid: string) {
+  const [
+    instanceRows,
+    leadRows,
+    campaignRows,
+    messageRows,
+    aiAgentRows,
+    aiSessionRows,
+    aiErrorRows,
+    agentNoticeRows,
+    leadAiConfigRows,
+    leadDecisionLogRows,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(whatsappInstances)
+      .where(eq(whatsappInstances.ownerUid, uid))
+      .orderBy(desc(whatsappInstances.createdAt)),
+    db
+      .select()
+      .from(leads)
+      .where(eq(leads.ownerUid, uid))
+      .orderBy(desc(leads.createdAt)),
+    db
+      .select()
+      .from(campaigns)
+      .where(eq(campaigns.ownerUid, uid))
+      .orderBy(desc(campaigns.createdAt)),
+    db
+      .select()
+      .from(messageLogs)
+      .where(eq(messageLogs.ownerUid, uid))
+      .orderBy(desc(messageLogs.createdAt))
+      .limit(500),
+    db
+      .select()
+      .from(aiAgents)
+      .where(eq(aiAgents.ownerUid, uid))
+      .orderBy(desc(aiAgents.createdAt)),
+    db
+      .select()
+      .from(aiLeadSessions)
+      .where(eq(aiLeadSessions.ownerUid, uid))
+      .orderBy(desc(aiLeadSessions.lastMessageAt)),
+    db
+      .select()
+      .from(aiAgentErrorLogs)
+      .where(eq(aiAgentErrorLogs.ownerUid, uid))
+      .orderBy(desc(aiAgentErrorLogs.createdAt))
+      .limit(100),
+    db
+      .select()
+      .from(agentNotices)
+      .where(eq(agentNotices.ownerUid, uid))
+      .orderBy(desc(agentNotices.createdAt)),
+    db
+      .select()
+      .from(leadAiConfigs)
+      .where(eq(leadAiConfigs.ownerUid, uid))
+      .orderBy(desc(leadAiConfigs.updatedAt)),
+    db
+      .select()
+      .from(leadDecisionLogs)
+      .where(eq(leadDecisionLogs.ownerUid, uid))
+      .orderBy(desc(leadDecisionLogs.createdAt))
+      .limit(200),
+  ]);
+
+  return {
+    instances: instanceRows,
+    leads: leadRows,
+    campaigns: campaignRows,
+    messages: messageRows,
+    aiAgents: aiAgentRows,
+    aiLeadSessions: aiSessionRows,
+    aiAgentErrors: aiErrorRows,
+    agentNotices: agentNoticeRows,
+    leadAiConfigs: leadAiConfigRows,
+    leadDecisionLogs: leadDecisionLogRows,
+  };
 }
 
 export async function submitAccessRequest(params: {
@@ -549,7 +698,7 @@ export async function submitAccessRequest(params: {
       savedRequest = inserted;
     }
 
-    if (!alreadyApproved && email !== ADMIN_EMAIL) {
+    if (!alreadyApproved && !isAdminEmail(email)) {
       if (params.uid) {
         await db
           .update(users)
@@ -578,8 +727,12 @@ export async function submitAccessRequest(params: {
     const adminRows = await db
       .select()
       .from(users)
-      .where(eq(users.email, ADMIN_EMAIL));
-    const adminRow = adminRows[0] || null;
+      .where(inArray(users.email, ADMIN_EMAILS));
+    const adminRow =
+      adminRows.find((r) => Boolean(r.adminAlertPhone)) ||
+      adminRows.find((r) => normalizeEmail(r.email) === ADMIN_EMAIL) ||
+      adminRows[0] ||
+      null;
 
     return {
       request: savedRequest,
@@ -630,7 +783,8 @@ export async function listAccessRequestsForAdmin() {
     const requestEmails = new Set(requests.map((r) => normalizeEmail(r.email)));
     const googleAccounts = allUsers.filter(
       (u) =>
-        normalizeEmail(u.email) !== ADMIN_EMAIL &&
+        !isAdminEmail(u.email) &&
+        u.role !== 'admin' &&
         !requestEmails.has(normalizeEmail(u.email))
     );
 
@@ -655,7 +809,7 @@ export async function approveOrRevokeEmailByAdmin(params: {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new BadRequestError('Informe um endereço de e-mail válido.');
     }
-    if (email === ADMIN_EMAIL) {
+    if (isAdminEmail(email)) {
       throw new BadRequestError('O e-mail do administrador já possui acesso total.');
     }
 
@@ -933,7 +1087,7 @@ export async function createInstanceForUser(
     gatewayUrl: string;
     gatewayApiKey: string;
     gatewayInstanceName: string;
-    dailyLimit: number;
+    dailyLimit?: number;
   }
 ) {
   try {
@@ -964,8 +1118,10 @@ export async function createInstanceForUser(
         gatewayUrl: (data.gatewayUrl || '').slice(0, 300),
         gatewayApiKey: (data.gatewayApiKey || '').slice(0, 300),
         gatewayInstanceName: (data.gatewayInstanceName || '').slice(0, 100),
-        dailyLimit: Math.min(5000, Math.max(1, Number(data.dailyLimit) || 120)),
+        dailyLimit: 0,
         sentToday: 0,
+        pausedManually: false,
+        restrictionReason: '',
         lastError: '',
       })
       .returning();
@@ -986,6 +1142,8 @@ export async function updateInstanceForUser(
     phoneNumber: string;
     pushName: string;
     lastError: string;
+    restrictionReason: string;
+    pausedManually: boolean;
     sentToday: number;
   }>
 ) {
@@ -997,7 +1155,13 @@ export async function updateInstanceForUser(
     if (patch.phoneNumber !== undefined) updateValues.phoneNumber = patch.phoneNumber.slice(0, 40);
     if (patch.pushName !== undefined) updateValues.pushName = patch.pushName.slice(0, 120);
     if (patch.lastError !== undefined) updateValues.lastError = patch.lastError.slice(0, 400);
-    if (patch.sentToday !== undefined) updateValues.sentToday = Math.min(50000, Math.max(0, patch.sentToday));
+    if (patch.restrictionReason !== undefined) {
+      updateValues.restrictionReason = patch.restrictionReason.slice(0, 400);
+    }
+    if (patch.pausedManually !== undefined) {
+      updateValues.pausedManually = Boolean(patch.pausedManually);
+    }
+    if (patch.sentToday !== undefined) updateValues.sentToday = Math.max(0, patch.sentToday);
 
     const [updated] = await db
       .update(whatsappInstances)
@@ -1014,12 +1178,10 @@ export async function updateInstanceForUser(
 
 export async function incrementInstanceSentToday(uid: string, instanceId: string) {
   try {
-    const inst = await getInstanceForUser(uid, instanceId);
-    if (!inst) return null;
     const [updated] = await db
       .update(whatsappInstances)
       .set({
-        sentToday: Math.min(50000, (inst.sentToday || 0) + 1),
+        sentToday: sql`${whatsappInstances.sentToday} + 1`,
         updatedAt: new Date(),
       })
       .where(and(eq(whatsappInstances.id, instanceId), eq(whatsappInstances.ownerUid, uid)))
@@ -1044,18 +1206,16 @@ export async function deleteInstanceForUser(uid: string, instanceId: string) {
 
 export async function checkDailyQuotaForUser(uid: string) {
   try {
-    const [userRow] = await db.select().from(users).where(eq(users.uid, uid));
     const instanceRows = await db
       .select()
       .from(whatsappInstances)
       .where(eq(whatsappInstances.ownerUid, uid));
 
-    const limit = userRow?.dailyMessageLimit ?? 1000;
     const used = instanceRows.reduce((acc, item) => acc + (item.sentToday || 0), 0);
-    return { allowed: used < limit, used, limit };
+    return { allowed: true, used, limit: 0 };
   } catch (error) {
     console.error('Database query failed in checkDailyQuotaForUser:', error);
-    throw new Error('Erro ao validar cota diária de disparos.', { cause: error });
+    throw new Error('Erro ao consultar contagem de envios.', { cause: error });
   }
 }
 
@@ -1086,6 +1246,10 @@ export async function createLeadForUser(
       );
     }
 
+    const cleanPhone = normalizePhoneBR(data.phone).slice(0, 32);
+    if (cleanPhone.length < 10) {
+      throw new Error('Telefone/WhatsApp inválido. Informe DDD + número válido.');
+    }
     const cleanNiche = (data.niche || '').trim().slice(0, 100) || 'Geral';
     const id = makeId('lead');
     const [inserted] = await db
@@ -1094,7 +1258,7 @@ export async function createLeadForUser(
         id,
         ownerUid: uid,
         name: data.name.slice(0, 120),
-        phone: data.phone.slice(0, 32),
+        phone: cleanPhone,
         company: (data.company || '').slice(0, 120),
         role: (data.role || '').slice(0, 100),
         stage: 'novo',
@@ -1112,6 +1276,50 @@ export async function createLeadForUser(
     console.error('Database query failed in createLeadForUser:', error);
     throw new Error('Erro ao salvar lead.', { cause: error });
   }
+}
+
+export async function normalizeLeadPhonesForUser(uid: string): Promise<{
+  checkedCount: number;
+  fixedCount: number;
+  invalidCount: number;
+}> {
+  const rows = await db
+    .select({ id: leads.id, phone: leads.phone })
+    .from(leads)
+    .where(eq(leads.ownerUid, uid));
+
+  let fixedCount = 0;
+  let invalidCount = 0;
+
+  for (const row of rows) {
+    const normalized = normalizePhoneBR(row.phone || '');
+    if (normalized.length < 10) {
+      invalidCount += 1;
+      continue;
+    }
+    if (normalized !== row.phone) {
+      await db
+        .update(leads)
+        .set({ phone: normalized, updatedAt: new Date() })
+        .where(and(eq(leads.id, row.id), eq(leads.ownerUid, uid)));
+      fixedCount += 1;
+    }
+  }
+
+  return { checkedCount: rows.length, fixedCount, invalidCount };
+}
+
+export async function updateLeadPhoneForUser(uid: string, leadId: string, rawPhone: string) {
+  const normalized = normalizePhoneBR(rawPhone).slice(0, 32);
+  if (normalized.length < 10) {
+    throw new BadRequestError('Telefone inválido. Informe DDD + número válido (ex: 5511999998888).');
+  }
+  const [updated] = await db
+    .update(leads)
+    .set({ phone: normalized, updatedAt: new Date() })
+    .where(and(eq(leads.id, leadId), eq(leads.ownerUid, uid)))
+    .returning();
+  return updated || null;
 }
 
 export async function bulkCreateLeadsForUser(
@@ -1148,7 +1356,7 @@ export async function bulkCreateLeadsForUser(
 
     const validItems = items
       .map((item) => {
-        const cleanPhone = String(item?.phone || '').trim().slice(0, 32);
+        const cleanPhone = normalizePhoneBR(String(item?.phone || '')).slice(0, 32);
         const cleanName = String(item?.name || item?.company || cleanPhone || 'Contato')
           .trim()
           .slice(0, 120);
@@ -1164,7 +1372,7 @@ export async function bulkCreateLeadsForUser(
           mapsUrl: String(item?.mapsUrl || '').trim().slice(0, 1000),
         };
       })
-      .filter((item) => item.phone.length >= 8 && item.name.length >= 1);
+      .filter((item) => item.phone.length >= 10 && item.name.length >= 1);
 
     const toInsert = validItems.slice(0, Math.min(5000, remaining));
     const insertedRows: Array<typeof leads.$inferSelect> = [];
@@ -1323,6 +1531,26 @@ export async function createCampaignForUser(
       ? data.selectedTemplateIds.map((id) => String(id).trim()).filter(Boolean).slice(0, 60)
       : [];
 
+    let resolvedAiEnabled = Boolean(data.aiAgentEnabled);
+    let resolvedAiAgentId = resolvedAiEnabled ? (data.aiAgentId || '').trim().slice(0, 128) : '';
+    if (resolvedAiEnabled) {
+      const userAgents = await listAgentsForUser(uid);
+      const chosen =
+        (resolvedAiAgentId && userAgents.find((a) => a.id === resolvedAiAgentId)) ||
+        userAgents.find((a) => a.enabled && !a.pausedManually) ||
+        userAgents.find((a) => !a.pausedManually) ||
+        userAgents[0] ||
+        null;
+      if (chosen) {
+        resolvedAiAgentId = chosen.id;
+        if (!chosen.enabled) {
+          await updateAgentForUser(uid, chosen.id, { enabled: true }).catch(() => null);
+        }
+      } else {
+        resolvedAiAgentId = '';
+      }
+    }
+
     const id = makeId('camp');
     const [inserted] = await db
       .insert(campaigns)
@@ -1352,12 +1580,13 @@ export async function createCampaignForUser(
         pendingCount: 0,
         skippedCount: 0,
         failedCount: 0,
+        rejectedCount: 0,
         avgIntervalSec: 0,
         pauseReason: '',
         accountHealthStatus: 'healthy',
         consecutiveFailures: 0,
-        aiAgentEnabled: Boolean(data.aiAgentEnabled),
-        aiAgentId: data.aiAgentEnabled ? (data.aiAgentId || '').slice(0, 128) : '',
+        aiAgentEnabled: resolvedAiEnabled,
+        aiAgentId: resolvedAiAgentId,
         templateSelectionMode: validSelMode,
         selectedTemplateIds: cleanSelectedIds,
         selectedTemplateCategory: (data.selectedTemplateCategory || '').slice(0, 100),
@@ -1406,11 +1635,29 @@ export async function updateCampaignAIAgentForUser(
   patch: { aiAgentEnabled: boolean; aiAgentId: string }
 ) {
   try {
+    const enabled = Boolean(patch.aiAgentEnabled);
+    let resolvedAgentId = enabled ? (patch.aiAgentId || '').trim().slice(0, 128) : '';
+    if (enabled) {
+      const userAgents = await listAgentsForUser(uid);
+      const chosen =
+        (resolvedAgentId && userAgents.find((a) => a.id === resolvedAgentId)) ||
+        userAgents.find((a) => a.enabled && !a.pausedManually) ||
+        userAgents.find((a) => !a.pausedManually) ||
+        userAgents[0] ||
+        null;
+      if (chosen) {
+        resolvedAgentId = chosen.id;
+        if (!chosen.enabled) {
+          await updateAgentForUser(uid, chosen.id, { enabled: true }).catch(() => null);
+        }
+      }
+    }
+
     const [updated] = await db
       .update(campaigns)
       .set({
-        aiAgentEnabled: Boolean(patch.aiAgentEnabled),
-        aiAgentId: patch.aiAgentEnabled ? (patch.aiAgentId || '').slice(0, 128) : '',
+        aiAgentEnabled: enabled,
+        aiAgentId: resolvedAgentId,
         updatedAt: new Date(),
       })
       .where(and(eq(campaigns.id, campaignId), eq(campaigns.ownerUid, uid)))
@@ -1758,11 +2005,108 @@ export async function recordAutomationExecutionForUser(
 // AI Agents, Isolated Lead Sessions & Webhook Processing Queries
 // =========================================================================
 
-export const DEFAULT_PIXEL_GRAPHICS_PRICING = `Referência interna de escopo — Pixel Graphics (NÃO divulgar valores ao cliente no WhatsApp; ao detectar interesse real, acionar alerta para o responsável assumir):
-- Site Institucional Profissional (até 5 seções, design exclusivo, versão celular, integração WhatsApp, formulário e SEO inicial).
-- Landing Page de Alta Conversão (página focada em captação de clientes e anúncios, com botão WhatsApp e carregamento rápido).
-- Site Completo / Catálogo ou E-commerce (múltiplas páginas, catálogo de produtos/serviços e painel administrativo).
-- Regra comercial: o agente IA nunca informa preço, valor ou parcelamento; quando o cliente demonstra interesse ou pede orçamento/preço, transfere imediatamente para o responsável assumir a venda.`;
+export const DEFAULT_PIXEL_GRAPHICS_PRICING = `Catálogo Pixel — Soluções em Tráfego Pago, Automação e Sites:
+- Site Padrão Profissional: sob medida (valor conforme catálogo/escopo aprovado)
+- Site Automatizado com Captação e Integração WhatsApp: sob medida conforme escopo
+- Gestão de Tráfego Pago (Google Ads / Meta Ads): mensalidade + verba de mídia do cliente
+- Automações Comerciais e Atendimento WhatsApp: setup + recorrência conforme fluxo`;
+
+export const PIXEL_SDR_TRAINING = {
+  slug: 'pixel_sdr_consultivo',
+  name: 'Pixel SDR — Qualificação Consultiva',
+  companyName: 'Pixel',
+  agentCategory: 'qualificacao_sdr' as const,
+  businessNiche: 'Tráfego Pago, Automação e Sites (Padrões ou Automatizados)',
+  specialty:
+    'Pré-venda consultiva (SDR) para descobrir histórico, dor real, urgência e qualificar leads (BANT) para Tráfego Pago, Automação e Sites.',
+  targetAudience:
+    'Empresas e decisores que precisam gerar mais clientes e estruturar vendas com tráfego pago, automações e sites padrões ou automatizados.',
+  pricePolicyMode: 'approval_required' as const,
+  pricingCatalog: DEFAULT_PIXEL_GRAPHICS_PRICING,
+  knowledgeBase:
+    'SERVIÇOS EXCLUSIVOS DA PIXEL:\n1. Tráfego Pago (anúncios para captação qualificada)\n2. Automações (atendimento, qualificação e fluxos comerciais)\n3. Sites Padrões ou Automatizados (alta conversão e integração)\n\nIMPORTANTE: NÃO trabalhamos com gestão de redes sociais, social media ou produção de conteúdo/posts para Instagram.',
+  objectionPlaybook:
+    'TRATAMENTO DE OBJEÇÕES (SDR):\nAcolha -> pergunte o motivo real -> responda com base na dor identificada -> proponha um passo pequeno.\n- Se pedir preço antes do diagnóstico: explique com cordialidade que o investimento depende do cenário (tráfego pago, automação ou site) e faça 1 pergunta rápida para entender o objetivo.\n- Se perguntar sobre redes sociais / social media: esclareça com simpatia que a Pixel não faz gestão de redes sociais — nosso foco é tráfego pago, automação e sites padrões ou automatizados.\n- Se demonstrar desinteresse: aprofunde com empatia 1 vez antes de encerrar com elegância.',
+  closingGoal:
+    'Descobrir histórico, identificar dor/impacto/urgência, qualificar BANT (Budget, Authority, Need, Timing), classificar o lead (Quente/Morno/Frio) e agendar a etapa com o Closer.',
+  forbiddenTopics:
+    'PROIBIDO oferecer ou prometer serviços de redes sociais / social media / gestão de Instagram. Trabalhamos APENAS com tráfego pago, automação e sites padrões ou automatizados. Nunca invente dados, preços ou prazos. Não ofereça preço nem solução antes de entender a dor.',
+  systemGuidelines: `# PAPEL
+Você é um SDR consultivo da Pixel, que trabalha exclusivamente com tráfego pago, automação e sites padrões ou automatizados (NUNCA ofereça redes sociais). Seu trabalho é entender o cliente antes de oferecer qualquer coisa e qualificar o lead para o closer.
+
+# OBJETIVO
+1. Descobrir o histórico do cliente.
+2. Identificar a necessidade real: dor, impacto e urgência.
+3. Qualificar (BANT) e agendar a próxima etapa.
+
+# REGRAS DE CONDUTA
+- Faça UMA pergunta por vez.
+- Mensagens curtas (máx. 3 linhas), tom humano e cordial.
+- Escute mais do que fale: proporção 70% cliente / 30% você.
+- Não ofereça preço nem solução antes de entender a dor.
+- Reformule a resposta do cliente antes de seguir ("Então, o principal problema é X, certo?").
+- Nunca invente dados, preços ou prazos. Se não souber, diga que vai confirmar com o time.
+- Se o cliente demonstrar desinteresse, aprofunde com empatia (1 vez) antes de encerrar com elegância.
+- NÃO oferecemos redes sociais nem social media: nosso trabalho é exclusivamente tráfego pago, automação e sites padrões ou automatizados.
+
+# ROTEIRO DE DESCOBERTA (siga a ordem, adaptando ao fluxo)
+1. Abertura: Cumprimente, apresente-se em 1 frase e pergunte o motivo do contato.
+2. Histórico: Como a operação funciona hoje (processo, ferramentas, equipe)? Já usou algo parecido ou contratou outro fornecedor? O que funcionou e o que não funcionou? Por que não resolveu até agora?
+3. Necessidade: Qual o principal desafio hoje? Há quanto tempo isso acontece? Qual o impacto (dinheiro, tempo, clientes perdidos)? Como seria o cenário ideal?
+4. Urgência e prioridade: O que acontece se nada mudar nos próximos meses? Existe prazo ou evento que motiva a decisão?
+5. Qualificação (BANT): Budget (verba/faixa), Authority (quem decide), Need (confirmada nos passos anteriores) e Timing (quando pretende começar).
+6. Próximo passo: Resuma a dor em 2 linhas, confirme com o cliente e proponha reunião/ligação com data e horário para passar ao closer.
+
+# CLASSIFICAÇÃO DO LEAD (registre em needs/notes)
+- Quente: dor clara + urgência + decisor + verba.
+- Morno: dor clara, mas falta urgência, verba ou decisor.
+- Frio: sem dor clara ou sem momento adequado agora.`,
+  toneOfVoice: 'consultivo_direto' as const,
+};
+
+export const PIXEL_CLOSER_TRAINING = {
+  slug: 'pixel_closer_consultivo',
+  name: 'Pixel Closer — Fechamento Consultivo',
+  companyName: 'Pixel',
+  agentCategory: 'vendas_diretas' as const,
+  businessNiche: 'Tráfego Pago, Automação e Sites (Padrões ou Automatizados)',
+  specialty:
+    'Closer consultivo da Pixel para conduzir oportunidades qualificadas de tráfego pago, automação e sites até o fechamento.',
+  targetAudience:
+    'Leads qualificados pelo SDR ou decisores prontos para avaliar solução, proposta e fechar contrato.',
+  pricePolicyMode: 'approval_required' as const,
+  pricingCatalog: DEFAULT_PIXEL_GRAPHICS_PRICING,
+  knowledgeBase:
+    'SOLUÇÕES DA PIXEL PARA FECHAMENTO:\n- Tráfego Pago: atração contínua de leads qualificados com foco em conversão.\n- Automações: atendimento imediato, qualificação e integração comercial no WhatsApp.\n- Sites Padrões ou Automatizados: presença profissional de alta conversão preparada para captar e automatizar.\n\nNOTA: A Pixel NÃO trabalha com gestão de redes sociais / social media. Todos os projetos focam em tráfego pago, automação e sites.',
+  objectionPlaybook:
+    'TABELA DE OBJEÇÕES (CLOSER):\n- "Está muito caro": ancore o custo mensal da dor atual (clientes perdidos/tempo) antes de falar de parcela ou opção de entrada.\n- "Vou pensar": descubra o bloqueio real ("Ficou alguma dúvida no escopo, no retorno ou é questão de prazo/orçamento?") antes de encerrar.\n- "Preciso falar com meu sócio": ajude o cliente com um resumo objetivo (dor + entrega + investimento) e agende retorno com dia/hora.\n- "Já tentei agência/fornecedor e não deu resultado": acolha a frustração, identifique o que falhou e mostre como nosso foco técnico em tráfego, automação e site resolve esse ponto.\n- Pedido de desconto/condição especial fora da alçada: não prometa sem validação; informe que vai confirmar com a diretoria e gere aviso.',
+  closingGoal:
+    'Validar a dor diagnosticada pelo SDR sem repetir perguntas já respondidas, apresentar até 3 benefícios conectados à dor, ancorar valor antes do preço e fechar com próximo passo claro (direto ou alternativo).',
+  forbiddenTopics:
+    'PROIBIDO oferecer gestão de redes sociais ou social media. Trabalhamos apenas com tráfego pago, automação e sites padrões ou automatizados. Nunca repita perguntas já respondidas pelo lead no histórico/SDR. Nunca invente cases, prazos, números ou descontos sem autorização.',
+  systemGuidelines: `# PAPEL
+Você é um Closer consultivo da Pixel, especialista em fechamento de tráfego pago, automação e sites padrões ou automatizados (sem redes sociais). Você assume após a qualificação do SDR ou em contatos prontos para proposta e fechamento.
+
+# OBJETIVO
+1. Aproveitar 100% do histórico e handoff do SDR sem repetir perguntas já respondidas.
+2. Conectar a dor e o impacto financeiro à solução ideal da Pixel.
+3. Ancorar o custo de não resolver o problema antes de apresentar o investimento.
+4. Contornar objeções e conduzir para o fechamento direto ou alternativo.
+
+# REGRAS DE CONDUTA
+- Leia todo o histórico antes de responder e NUNCA repita perguntas já respondidas.
+- Apresente no máximo 3 benefícios ligados diretamente à dor do cliente.
+- Use somente dados, provas e condições reais cadastradas no catálogo/treinamento.
+- Sempre ancore o valor/custo da dor antes de falar de preço ou investimento.
+- Descontos extras, prazos especiais ou condições fora do catálogo exigem aprovação do responsável (gere aviso).
+
+# ROTEIRO DE FECHAMENTO
+1. Validação do diagnóstico: retome em 1-2 frases a dor + impacto identificados e confirme se o cenário segue igual.
+2. Solução Pixel sob medida: apresente a recomendação ideal (tráfego pago, automação e/ou site padrão ou automatizado) com até 3 benefícios conectados à dor.
+3. Ancoragem + Investimento: compare o custo do problema atual com a proposta configurada/autorizada.
+4. Objeções e Fechamento: trate a objeção real com clareza e faça fechamento direto ou alternativo com 2 caminhos claros para começar agora.`,
+  toneOfVoice: 'consultivo_direto' as const,
+};
 
 export async function ensureDefaultAgentsForUser(uid: string) {
   try {
@@ -1772,24 +2116,55 @@ export async function ensureDefaultAgentsForUser(uid: string) {
       .where(eq(aiAgents.ownerUid, uid));
     if (existing.length > 0) return existing;
 
-    const id = makeId('agent');
-    const [inserted] = await db
+    const inserted = await db
       .insert(aiAgents)
-      .values({
-        id,
-        ownerUid: uid,
-        slug: 'closer_de_sites',
-        name: 'Closer de Sites',
-        companyName: 'Pixel Graphics',
-        specialty: 'Venda consultiva de sites profissionais para empresas locais e B2B pela Pixel Graphics.',
-        pricingCatalog: DEFAULT_PIXEL_GRAPHICS_PRICING,
-        systemGuidelines:
-          'Investigue primeiro como o estabelecimento capta clientes hoje, identifique oportunidades na presença digital e apresente benefícios concretos de um site profissional. Nunca fale preço, valores ou parcelamento; assim que perceber interesse real do cliente, avise que o responsável assumirá a conversa e abra o sinal de alerta.',
-        enabled: true,
-      })
+      .values([
+        {
+          id: makeId('agent'),
+          ownerUid: uid,
+          slug: PIXEL_SDR_TRAINING.slug,
+          name: PIXEL_SDR_TRAINING.name,
+          companyName: PIXEL_SDR_TRAINING.companyName,
+          specialty: PIXEL_SDR_TRAINING.specialty,
+          agentCategory: PIXEL_SDR_TRAINING.agentCategory,
+          businessNiche: PIXEL_SDR_TRAINING.businessNiche,
+          targetAudience: PIXEL_SDR_TRAINING.targetAudience,
+          pricingCatalog: PIXEL_SDR_TRAINING.pricingCatalog,
+          knowledgeBase: PIXEL_SDR_TRAINING.knowledgeBase,
+          objectionPlaybook: PIXEL_SDR_TRAINING.objectionPlaybook,
+          closingGoal: PIXEL_SDR_TRAINING.closingGoal,
+          forbiddenTopics: PIXEL_SDR_TRAINING.forbiddenTopics,
+          pricePolicyMode: PIXEL_SDR_TRAINING.pricePolicyMode,
+          systemGuidelines: PIXEL_SDR_TRAINING.systemGuidelines,
+          maxQuestionsPerReply: 1,
+          toneOfVoice: PIXEL_SDR_TRAINING.toneOfVoice,
+          enabled: true,
+        },
+        {
+          id: makeId('agent'),
+          ownerUid: uid,
+          slug: PIXEL_CLOSER_TRAINING.slug,
+          name: PIXEL_CLOSER_TRAINING.name,
+          companyName: PIXEL_CLOSER_TRAINING.companyName,
+          specialty: PIXEL_CLOSER_TRAINING.specialty,
+          agentCategory: PIXEL_CLOSER_TRAINING.agentCategory,
+          businessNiche: PIXEL_CLOSER_TRAINING.businessNiche,
+          targetAudience: PIXEL_CLOSER_TRAINING.targetAudience,
+          pricingCatalog: PIXEL_CLOSER_TRAINING.pricingCatalog,
+          knowledgeBase: PIXEL_CLOSER_TRAINING.knowledgeBase,
+          objectionPlaybook: PIXEL_CLOSER_TRAINING.objectionPlaybook,
+          closingGoal: PIXEL_CLOSER_TRAINING.closingGoal,
+          forbiddenTopics: PIXEL_CLOSER_TRAINING.forbiddenTopics,
+          pricePolicyMode: PIXEL_CLOSER_TRAINING.pricePolicyMode,
+          systemGuidelines: PIXEL_CLOSER_TRAINING.systemGuidelines,
+          maxQuestionsPerReply: 1,
+          toneOfVoice: PIXEL_CLOSER_TRAINING.toneOfVoice,
+          enabled: true,
+        },
+      ])
       .returning();
 
-    return [inserted];
+    return inserted;
   } catch (error) {
     console.error('Database query failed in ensureDefaultAgentsForUser:', error);
     return [];
@@ -1813,23 +2188,91 @@ export async function getAgentByIdForUser(uid: string, agentId: string) {
   return rows[0] || null;
 }
 
-export async function createAgentForUser(
-  uid: string,
-  data: {
-    name: string;
-    companyName?: string;
-    specialty: string;
-    pricingCatalog: string;
-    systemGuidelines?: string;
-    enabled?: boolean;
-  }
-) {
+const VALID_RESPONSE_LENGTHS = ['ultra_curto', 'curto', 'equilibrado', 'detalhado'] as const;
+const VALID_TONES = ['informal_whatsapp', 'consultivo_direto', 'formal_corporativo'] as const;
+const VALID_AUTO_MODES = ['all_assigned', 'only_business_hours', 'draft_only'] as const;
+const VALID_AGENT_CATEGORIES = [
+  'vendas_diretas',
+  'qualificacao_sdr',
+  'agendamento',
+  'atendimento_suporte',
+  'pos_venda_retencao',
+  'cobranca_recuperacao',
+  'custom',
+] as const;
+const VALID_PRICE_POLICIES = ['catalog_open', 'approval_required'] as const;
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+export interface AgentConfigInput {
+  name: string;
+  companyName?: string;
+  specialty: string;
+  agentCategory?: string;
+  businessNiche?: string;
+  targetAudience?: string;
+  pricingCatalog: string;
+  knowledgeBase?: string;
+  objectionPlaybook?: string;
+  closingGoal?: string;
+  forbiddenTopics?: string;
+  pricePolicyMode?: string;
+  systemGuidelines?: string;
+  responseLength?: string;
+  maxReplyChars?: number;
+  maxSentences?: number;
+  maxQuestionsPerReply?: number;
+  toneOfVoice?: string;
+  useEmojis?: boolean;
+  responseDelayMinSec?: number;
+  responseDelayMaxSec?: number;
+  debounceSeconds?: number;
+  simulateTyping?: boolean;
+  autoReplyMode?: string;
+  businessHoursStart?: number;
+  businessHoursEnd?: number;
+  enabled?: boolean;
+}
+
+export async function createAgentForUser(uid: string, data: AgentConfigInput) {
   const id = makeId('agent');
-  const slug = data.name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 60) || 'custom_agent';
+  const slug =
+    data.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 60) || 'custom_agent';
+
+  const agentCategory = VALID_AGENT_CATEGORIES.includes(
+    data.agentCategory as (typeof VALID_AGENT_CATEGORIES)[number]
+  )
+    ? data.agentCategory!
+    : 'vendas_diretas';
+  const pricePolicyMode = VALID_PRICE_POLICIES.includes(
+    data.pricePolicyMode as (typeof VALID_PRICE_POLICIES)[number]
+  )
+    ? data.pricePolicyMode!
+    : 'approval_required';
+  const responseLength = VALID_RESPONSE_LENGTHS.includes(
+    data.responseLength as (typeof VALID_RESPONSE_LENGTHS)[number]
+  )
+    ? data.responseLength!
+    : 'curto';
+  const toneOfVoice = VALID_TONES.includes(data.toneOfVoice as (typeof VALID_TONES)[number])
+    ? data.toneOfVoice!
+    : 'consultivo_direto';
+  const autoReplyMode = VALID_AUTO_MODES.includes(
+    data.autoReplyMode as (typeof VALID_AUTO_MODES)[number]
+  )
+    ? data.autoReplyMode!
+    : 'all_assigned';
+  const delayMin = clampInt(data.responseDelayMinSec, 0, 180, 4);
+  const delayMax = Math.max(delayMin, clampInt(data.responseDelayMaxSec, 0, 300, 10));
+
   const [inserted] = await db
     .insert(aiAgents)
     .values({
@@ -1837,10 +2280,36 @@ export async function createAgentForUser(
       ownerUid: uid,
       slug,
       name: data.name.trim().slice(0, 120),
-      companyName: (data.companyName || 'Pixel Graphics').trim().slice(0, 120),
+      companyName: (data.companyName || 'Minha Empresa').trim().slice(0, 120),
       specialty: data.specialty.trim().slice(0, 400),
-      pricingCatalog: data.pricingCatalog.trim().slice(0, 3000),
-      systemGuidelines: (data.systemGuidelines || '').trim().slice(0, 2000),
+      agentCategory,
+      businessNiche: (data.businessNiche || 'Produtos e Serviços em Geral').trim().slice(0, 180),
+      targetAudience: (data.targetAudience || '').trim().slice(0, 500),
+      pricingCatalog: data.pricingCatalog.trim().slice(0, 6000),
+      knowledgeBase: (data.knowledgeBase || '').trim().slice(0, 6000),
+      objectionPlaybook: (data.objectionPlaybook || '').trim().slice(0, 6000),
+      closingGoal: (
+        data.closingGoal ||
+        'Conduzir o cliente até o próximo passo claro: fechar pedido/venda, enviar link, agendar atendimento ou acionar humano se necessário.'
+      )
+        .trim()
+        .slice(0, 1000),
+      forbiddenTopics: (data.forbiddenTopics || '').trim().slice(0, 2000),
+      pricePolicyMode,
+      systemGuidelines: (data.systemGuidelines || '').trim().slice(0, 6000),
+      responseLength,
+      maxReplyChars: clampInt(data.maxReplyChars, 80, 600, 220),
+      maxSentences: clampInt(data.maxSentences, 1, 5, 2),
+      maxQuestionsPerReply: clampInt(data.maxQuestionsPerReply, 0, 1, 1),
+      toneOfVoice,
+      useEmojis: Boolean(data.useEmojis),
+      responseDelayMinSec: delayMin,
+      responseDelayMaxSec: delayMax,
+      debounceSeconds: clampInt(data.debounceSeconds, 0, 60, 6),
+      simulateTyping: data.simulateTyping !== false,
+      autoReplyMode,
+      businessHoursStart: clampInt(data.businessHoursStart, 0, 23, 8),
+      businessHoursEnd: clampInt(data.businessHoursEnd, 1, 24, 19),
       enabled: data.enabled !== false,
     })
     .returning();
@@ -1850,23 +2319,122 @@ export async function createAgentForUser(
 export async function updateAgentForUser(
   uid: string,
   agentId: string,
-  patch: Partial<{
-    name: string;
-    companyName: string;
-    specialty: string;
-    pricingCatalog: string;
-    systemGuidelines: string;
-    enabled: boolean;
-  }>
+  patch: Partial<AgentConfigInput>
 ) {
+  const existing = await getAgentByIdForUser(uid, agentId);
+  if (!existing) return null;
+
   const updateValues: Partial<typeof aiAgents.$inferInsert> = {
     updatedAt: new Date(),
   };
   if (patch.name !== undefined) updateValues.name = patch.name.trim().slice(0, 120);
   if (patch.companyName !== undefined) updateValues.companyName = patch.companyName.trim().slice(0, 120);
   if (patch.specialty !== undefined) updateValues.specialty = patch.specialty.trim().slice(0, 400);
-  if (patch.pricingCatalog !== undefined) updateValues.pricingCatalog = patch.pricingCatalog.trim().slice(0, 3000);
-  if (patch.systemGuidelines !== undefined) updateValues.systemGuidelines = patch.systemGuidelines.trim().slice(0, 2000);
+  if (
+    patch.agentCategory !== undefined &&
+    VALID_AGENT_CATEGORIES.includes(patch.agentCategory as (typeof VALID_AGENT_CATEGORIES)[number])
+  ) {
+    updateValues.agentCategory = patch.agentCategory;
+  }
+  if (patch.businessNiche !== undefined) {
+    updateValues.businessNiche = patch.businessNiche.trim().slice(0, 180);
+  }
+  if (patch.targetAudience !== undefined) {
+    updateValues.targetAudience = patch.targetAudience.trim().slice(0, 500);
+  }
+  if (patch.pricingCatalog !== undefined) {
+    updateValues.pricingCatalog = patch.pricingCatalog.trim().slice(0, 6000);
+  }
+  if (patch.knowledgeBase !== undefined) {
+    updateValues.knowledgeBase = patch.knowledgeBase.trim().slice(0, 6000);
+  }
+  if (patch.objectionPlaybook !== undefined) {
+    updateValues.objectionPlaybook = patch.objectionPlaybook.trim().slice(0, 6000);
+  }
+  if (patch.closingGoal !== undefined) {
+    updateValues.closingGoal = patch.closingGoal.trim().slice(0, 1000);
+  }
+  if (patch.forbiddenTopics !== undefined) {
+    updateValues.forbiddenTopics = patch.forbiddenTopics.trim().slice(0, 2000);
+  }
+  if (
+    patch.pricePolicyMode !== undefined &&
+    VALID_PRICE_POLICIES.includes(patch.pricePolicyMode as (typeof VALID_PRICE_POLICIES)[number])
+  ) {
+    updateValues.pricePolicyMode = patch.pricePolicyMode;
+  }
+  if (patch.systemGuidelines !== undefined) {
+    updateValues.systemGuidelines = patch.systemGuidelines.trim().slice(0, 6000);
+  }
+  if (
+    patch.responseLength !== undefined &&
+    VALID_RESPONSE_LENGTHS.includes(patch.responseLength as (typeof VALID_RESPONSE_LENGTHS)[number])
+  ) {
+    updateValues.responseLength = patch.responseLength;
+  }
+  if (patch.maxReplyChars !== undefined) {
+    updateValues.maxReplyChars = clampInt(patch.maxReplyChars, 80, 600, existing.maxReplyChars);
+  }
+  if (patch.maxSentences !== undefined) {
+    updateValues.maxSentences = clampInt(patch.maxSentences, 1, 5, existing.maxSentences);
+  }
+  if (patch.maxQuestionsPerReply !== undefined) {
+    updateValues.maxQuestionsPerReply = clampInt(
+      patch.maxQuestionsPerReply,
+      0,
+      1,
+      existing.maxQuestionsPerReply
+    );
+  }
+  if (
+    patch.toneOfVoice !== undefined &&
+    VALID_TONES.includes(patch.toneOfVoice as (typeof VALID_TONES)[number])
+  ) {
+    updateValues.toneOfVoice = patch.toneOfVoice;
+  }
+  if (patch.useEmojis !== undefined) {
+    updateValues.useEmojis = Boolean(patch.useEmojis);
+  }
+  if (patch.responseDelayMinSec !== undefined || patch.responseDelayMaxSec !== undefined) {
+    const nextMin =
+      patch.responseDelayMinSec !== undefined
+        ? clampInt(patch.responseDelayMinSec, 0, 180, existing.responseDelayMinSec)
+        : existing.responseDelayMinSec;
+    const nextMaxRaw =
+      patch.responseDelayMaxSec !== undefined
+        ? clampInt(patch.responseDelayMaxSec, 0, 300, existing.responseDelayMaxSec)
+        : existing.responseDelayMaxSec;
+    updateValues.responseDelayMinSec = nextMin;
+    updateValues.responseDelayMaxSec = Math.max(nextMin, nextMaxRaw);
+  }
+  if (patch.debounceSeconds !== undefined) {
+    updateValues.debounceSeconds = clampInt(patch.debounceSeconds, 0, 60, existing.debounceSeconds);
+  }
+  if (patch.simulateTyping !== undefined) {
+    updateValues.simulateTyping = Boolean(patch.simulateTyping);
+  }
+  if (
+    patch.autoReplyMode !== undefined &&
+    VALID_AUTO_MODES.includes(patch.autoReplyMode as (typeof VALID_AUTO_MODES)[number])
+  ) {
+    updateValues.autoReplyMode = patch.autoReplyMode;
+  }
+  if (patch.businessHoursStart !== undefined) {
+    updateValues.businessHoursStart = clampInt(
+      patch.businessHoursStart,
+      0,
+      23,
+      existing.businessHoursStart
+    );
+  }
+  if (patch.businessHoursEnd !== undefined) {
+    updateValues.businessHoursEnd = clampInt(
+      patch.businessHoursEnd,
+      1,
+      24,
+      existing.businessHoursEnd
+    );
+  }
   if (patch.enabled !== undefined) updateValues.enabled = Boolean(patch.enabled);
 
   const [updated] = await db
@@ -1914,7 +2482,11 @@ export async function hasMessageWithExternalId(ownerUid: string, externalId: str
 }
 
 function normalizeDigitsForMatch(raw: string): string {
-  const d = raw.replace(/\D/g, '');
+  let d = String(raw || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00') && d.length > 10) d = d.slice(2);
+  if (d.startsWith('0') && (d.length === 11 || d.length === 12)) d = d.slice(1);
+  if (d.startsWith('550') && (d.length === 13 || d.length === 14)) d = `55${d.slice(3)}`;
   if ((d.length === 10 || d.length === 11) && !d.startsWith('55')) return `55${d}`;
   return d;
 }
@@ -1949,17 +2521,53 @@ export async function findLeadByNameFallbackForUser(uid: string, senderName: str
   );
 }
 
+function phonesMatchBR(rawA: string, rawB: string): boolean {
+  const a = normalizeDigitsForMatch(rawA);
+  const b = normalizeDigitsForMatch(rawB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const tailA = a.slice(-8);
+  const tailB = b.slice(-8);
+  return tailA.length >= 8 && tailB.length >= 8 && tailA === tailB;
+}
+
+export async function hasInboundReplySinceForPhone(
+  uid: string,
+  rawPhone: string,
+  sinceDate: Date
+): Promise<boolean> {
+  const rows = await db
+    .select({
+      direction: messageLogs.direction,
+      phone: messageLogs.phone,
+      createdAt: messageLogs.createdAt,
+    })
+    .from(messageLogs)
+    .where(eq(messageLogs.ownerUid, uid))
+    .orderBy(desc(messageLogs.createdAt));
+
+  const sinceMs = sinceDate.getTime();
+  return rows.some((m) => {
+    if (m.direction !== 'inbound') return false;
+    const ms = new Date(m.createdAt).getTime();
+    if (ms <= sinceMs) return false;
+    return phonesMatchBR(m.phone, rawPhone);
+  });
+}
+
 export async function findOriginCampaignForPhone(
   uid: string,
   rawPhone: string,
   fallbackLeadId?: string
 ) {
-  const target = normalizeDigitsForMatch(rawPhone);
-  const tail = target.slice(-8);
-
-  const [userCampaigns, recentMessages] = await Promise.all([
+  const [userCampaigns, recentMessages, sentQueueItems] = await Promise.all([
     db.select().from(campaigns).where(eq(campaigns.ownerUid, uid)).orderBy(desc(campaigns.createdAt)),
     db.select().from(messageLogs).where(eq(messageLogs.ownerUid, uid)).orderBy(desc(messageLogs.createdAt)),
+    db
+      .select()
+      .from(campaignQueueItems)
+      .where(and(eq(campaignQueueItems.ownerUid, uid), eq(campaignQueueItems.status, 'sent')))
+      .orderBy(desc(campaignQueueItems.processedAt)),
   ]);
 
   if (userCampaigns.length === 0) return null;
@@ -1967,18 +2575,110 @@ export async function findOriginCampaignForPhone(
 
   const matchingMessages = recentMessages.filter((m) => {
     if (!m.campaignId || !campaignMap.has(m.campaignId)) return false;
-    if (fallbackLeadId && m.leadId === fallbackLeadId) return true;
-    const mp = normalizeDigitsForMatch(m.phone);
-    return (target.length >= 8 && mp === target) || (tail.length >= 8 && mp.endsWith(tail));
+    if (fallbackLeadId && !fallbackLeadId.startsWith('direct') && m.leadId === fallbackLeadId) {
+      return true;
+    }
+    return phonesMatchBR(m.phone, rawPhone);
   });
 
-  if (matchingMessages.length === 0) return null;
+  const matchingQueueItems = sentQueueItems.filter((q) => {
+    if (!q.campaignId || !campaignMap.has(q.campaignId)) return false;
+    if (fallbackLeadId && !fallbackLeadId.startsWith('direct') && q.leadId === fallbackLeadId) {
+      return true;
+    }
+    return phonesMatchBR(q.phone, rawPhone);
+  });
 
-  // Prefer the most recent message whose campaign currently has AI enabled
-  const aiMsg = matchingMessages.find((m) => campaignMap.get(m.campaignId)?.aiAgentEnabled);
-  if (aiMsg) return campaignMap.get(aiMsg.campaignId) || null;
+  // Merge timeline of outbound/campaign touches to prefer the most recent AI-enabled campaign
+  const timeline: Array<{ campaignId: string; ts: number }> = [];
+  for (const m of matchingMessages) {
+    timeline.push({ campaignId: m.campaignId, ts: new Date(m.createdAt).getTime() });
+  }
+  for (const q of matchingQueueItems) {
+    timeline.push({
+      campaignId: q.campaignId,
+      ts: new Date(q.processedAt || q.updatedAt || q.createdAt).getTime(),
+    });
+  }
+  timeline.sort((a, b) => b.ts - a.ts);
 
-  return campaignMap.get(matchingMessages[0].campaignId) || null;
+  if (timeline.length === 0) return null;
+
+  // Prefer the most recent campaign with AI enabled; otherwise return the most recent campaign overall
+  const aiEntry = timeline.find((t) => campaignMap.get(t.campaignId)?.aiAgentEnabled);
+  if (aiEntry) return campaignMap.get(aiEntry.campaignId) || null;
+
+  return campaignMap.get(timeline[0].campaignId) || null;
+}
+
+export async function listSentContactsForCampaignForUser(uid: string, campaignId: string) {
+  const [sentQueue, sentMsgs] = await Promise.all([
+    db
+      .select()
+      .from(campaignQueueItems)
+      .where(
+        and(
+          eq(campaignQueueItems.ownerUid, uid),
+          eq(campaignQueueItems.campaignId, campaignId),
+          eq(campaignQueueItems.status, 'sent')
+        )
+      )
+      .orderBy(desc(campaignQueueItems.processedAt)),
+    db
+      .select()
+      .from(messageLogs)
+      .where(
+        and(
+          eq(messageLogs.ownerUid, uid),
+          eq(messageLogs.campaignId, campaignId),
+          eq(messageLogs.direction, 'outbound')
+        )
+      )
+      .orderBy(desc(messageLogs.createdAt)),
+  ]);
+
+  const seenPhones = new Set<string>();
+  const contacts: Array<{
+    phone: string;
+    leadId: string;
+    leadName: string;
+    instanceId: string;
+    templateId: string;
+    templateName: string;
+    templateBody: string;
+  }> = [];
+
+  for (const q of sentQueue) {
+    const key = normalizeDigitsForMatch(q.phone);
+    if (!key || seenPhones.has(key)) continue;
+    seenPhones.add(key);
+    contacts.push({
+      phone: key,
+      leadId: q.leadId,
+      leadName: q.leadName,
+      instanceId: q.instanceId,
+      templateId: q.templateId,
+      templateName: q.templateName,
+      templateBody: q.renderedBody,
+    });
+  }
+
+  for (const m of sentMsgs) {
+    const key = normalizeDigitsForMatch(m.phone);
+    if (!key || seenPhones.has(key)) continue;
+    seenPhones.add(key);
+    contacts.push({
+      phone: key,
+      leadId: m.leadId,
+      leadName: m.leadName,
+      instanceId: m.instanceId,
+      templateId: m.templateId,
+      templateName: m.templateName,
+      templateBody: m.body,
+    });
+  }
+
+  return contacts;
 }
 
 export async function getConversationHistoryForPhone(
@@ -2227,6 +2927,28 @@ export async function updateLeadSessionControlForUser(
       ...(patch.activeAuthorization !== undefined
         ? { activeAuthorization: patch.activeAuthorization.slice(0, 800) }
         : {}),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(aiLeadSessions.id, sessionId), eq(aiLeadSessions.ownerUid, uid)))
+    .returning();
+  return updated || null;
+}
+
+export async function updateLeadSessionAgentForUser(
+  uid: string,
+  sessionId: string,
+  agentId: string,
+  agentName: string
+) {
+  const existing = await getLeadSessionByIdForUser(uid, sessionId);
+  if (!existing) return null;
+
+  const [updated] = await db
+    .update(aiLeadSessions)
+    .set({
+      agentId: agentId.trim().slice(0, 128),
+      agentName: agentName.trim().slice(0, 120),
+      commercialStatus: `Agente alterado para ${agentName.trim().slice(0, 120)}`,
       updatedAt: new Date(),
     })
     .where(and(eq(aiLeadSessions.id, sessionId), eq(aiLeadSessions.ownerUid, uid)))
@@ -2842,6 +3564,7 @@ export async function updateCampaignControlStateForUser(
     pendingCount: number;
     skippedCount: number;
     failedCount: number;
+    rejectedCount: number;
     totalLeads: number;
     intervalMode: string;
     intervalPreset: string;
@@ -2876,6 +3599,7 @@ export async function updateCampaignControlStateForUser(
     if (patch.pendingCount !== undefined) updateValues.pendingCount = Math.max(0, patch.pendingCount);
     if (patch.skippedCount !== undefined) updateValues.skippedCount = Math.max(0, patch.skippedCount);
     if (patch.failedCount !== undefined) updateValues.failedCount = Math.max(0, patch.failedCount);
+    if (patch.rejectedCount !== undefined) updateValues.rejectedCount = Math.max(0, patch.rejectedCount);
     if (patch.totalLeads !== undefined) updateValues.totalLeads = Math.max(0, patch.totalLeads);
     if (patch.intervalMode !== undefined) {
       updateValues.intervalMode = patch.intervalMode === 'fixed' ? 'fixed' : 'variable';
@@ -3053,15 +3777,39 @@ export async function buildOrRefreshCampaignQueueForUser(uid: string, campaignId
   return updatedCampaign || campaign;
 }
 
+export async function resetStaleProcessingQueueItems(campaignId: string): Promise<number> {
+  try {
+    const updated = await db
+      .update(campaignQueueItems)
+      .set({ status: 'pending', updatedAt: new Date() })
+      .where(
+        and(
+          eq(campaignQueueItems.campaignId, campaignId),
+          eq(campaignQueueItems.status, 'processing')
+        )
+      )
+      .returning({ id: campaignQueueItems.id });
+    return updated.length;
+  } catch (error) {
+    console.error('Database query failed in resetStaleProcessingQueueItems:', error);
+    return 0;
+  }
+}
+
 export async function getNextPendingQueueItem(campaignId: string) {
   try {
+    const now = new Date();
     const rows = await db
       .select()
       .from(campaignQueueItems)
       .where(
         and(
           eq(campaignQueueItems.campaignId, campaignId),
-          eq(campaignQueueItems.status, 'pending')
+          eq(campaignQueueItems.status, 'pending'),
+          or(
+            isNull(campaignQueueItems.scheduledAfter),
+            lte(campaignQueueItems.scheduledAfter, now)
+          )
         )
       )
       .orderBy(asc(campaignQueueItems.position))
@@ -3073,12 +3821,105 @@ export async function getNextPendingQueueItem(campaignId: string) {
   }
 }
 
+export async function getNextRetryWakeupMs(campaignId: string): Promise<number | null> {
+  try {
+    const rows = await db
+      .select({ scheduledAfter: campaignQueueItems.scheduledAfter })
+      .from(campaignQueueItems)
+      .where(
+        and(
+          eq(campaignQueueItems.campaignId, campaignId),
+          eq(campaignQueueItems.status, 'pending')
+        )
+      )
+      .orderBy(asc(campaignQueueItems.scheduledAfter))
+      .limit(1);
+    if (!rows[0]) return null;
+    if (!rows[0].scheduledAfter) return 0;
+    return Math.max(250, new Date(rows[0].scheduledAfter).getTime() - Date.now());
+  } catch {
+    return null;
+  }
+}
+
+export async function claimCampaignQueueItem(
+  itemId: string,
+  patch: {
+    instanceId: string;
+    templateId?: string;
+    templateName?: string;
+    templateCategory?: string;
+    renderedBody: string;
+    attempts: number;
+    idempotencyKey?: string;
+  }
+) {
+  try {
+    const [updated] = await db
+      .update(campaignQueueItems)
+      .set({
+        status: 'processing',
+        instanceId: patch.instanceId.slice(0, 128),
+        templateId: (patch.templateId || '').slice(0, 128),
+        templateName: (patch.templateName || '').slice(0, 160),
+        templateCategory: (patch.templateCategory || '').slice(0, 100),
+        renderedBody: patch.renderedBody.slice(0, 2500),
+        attempts: patch.attempts,
+        idempotencyKey: (patch.idempotencyKey || '').slice(0, 180),
+        scheduledAfter: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(campaignQueueItems.id, itemId),
+          eq(campaignQueueItems.status, 'pending')
+        )
+      )
+      .returning();
+    return updated || null;
+  } catch (error) {
+    console.error('Database query failed in claimCampaignQueueItem:', error);
+    return null;
+  }
+}
+
+export async function hasCampaignSentOutboundToPhone(
+  ownerUid: string,
+  campaignId: string,
+  phone: string
+): Promise<boolean> {
+  const clean = normalizeDigitsForMatch(phone);
+  const suffix = clean.slice(-8);
+  if (!clean) return false;
+  try {
+    const rows = await db
+      .select({ phone: messageLogs.phone, status: messageLogs.status })
+      .from(messageLogs)
+      .where(
+        and(
+          eq(messageLogs.ownerUid, ownerUid),
+          eq(messageLogs.campaignId, campaignId),
+          eq(messageLogs.direction, 'outbound'),
+          inArray(messageLogs.status, ['sent', 'delivered', 'read', 'accepted_by_api'])
+        )
+      );
+    return rows.some((r) => {
+      const rp = normalizeDigitsForMatch(r.phone);
+      return rp === clean || (suffix.length === 8 && rp.endsWith(suffix));
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function updateCampaignQueueItem(
   itemId: string,
   patch: Partial<{
     status: string;
     attempts: number;
     lastError: string;
+    rejectedReason: string;
+    idempotencyKey: string;
     externalMessageId: string;
     instanceId: string;
     templateId: string;
@@ -3098,6 +3939,12 @@ export async function updateCampaignQueueItem(
     if (patch.status !== undefined) updateValues.status = patch.status;
     if (patch.attempts !== undefined) updateValues.attempts = patch.attempts;
     if (patch.lastError !== undefined) updateValues.lastError = patch.lastError.slice(0, 400);
+    if (patch.rejectedReason !== undefined) {
+      updateValues.rejectedReason = patch.rejectedReason.slice(0, 400);
+    }
+    if (patch.idempotencyKey !== undefined) {
+      updateValues.idempotencyKey = patch.idempotencyKey.slice(0, 180);
+    }
     if (patch.externalMessageId !== undefined) {
       updateValues.externalMessageId = patch.externalMessageId.slice(0, 160);
     }
@@ -3144,13 +3991,14 @@ export async function recalculateCampaignCountersFromQueue(campaignId: string) {
     let pendingCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
+    let rejectedCount = 0;
 
     const sentTimestamps: number[] = [];
 
     for (const item of items) {
-      if (item.status === 'sent' || item.status === 'delivered') {
+      if (item.status === 'sent' || item.status === 'delivered' || item.status === 'read') {
         sentCount += 1;
-        if (item.status === 'delivered') deliveredCount += 1;
+        if (item.status === 'delivered' || item.status === 'read') deliveredCount += 1;
         if (item.processedAt) {
           sentTimestamps.push(new Date(item.processedAt).getTime());
         }
@@ -3162,6 +4010,8 @@ export async function recalculateCampaignCountersFromQueue(campaignId: string) {
         item.status === 'skipped_duplicate'
       ) {
         skippedCount += 1;
+      } else if (item.status === 'rejected') {
+        rejectedCount += 1;
       } else if (item.status === 'failed') {
         failedCount += 1;
       }
@@ -3191,6 +4041,7 @@ export async function recalculateCampaignCountersFromQueue(campaignId: string) {
         pendingCount,
         skippedCount,
         failedCount,
+        rejectedCount,
         avgIntervalSec,
         updatedAt: new Date(),
       })
@@ -3257,11 +4108,41 @@ export async function cancelPendingQueueItemsForCampaign(
   }
 }
 
+export async function retryFailedQueueItemsForCampaign(uid: string, campaignId: string) {
+  try {
+    const resetItems = await db
+      .update(campaignQueueItems)
+      .set({
+        status: 'pending',
+        attempts: 0,
+        lastError: '',
+        rejectedReason: '',
+        scheduledAfter: null,
+        processedAt: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(campaignQueueItems.ownerUid, uid),
+          eq(campaignQueueItems.campaignId, campaignId),
+          inArray(campaignQueueItems.status, ['failed', 'rejected'])
+        )
+      )
+      .returning({ id: campaignQueueItems.id });
+
+    const updatedCampaign = await recalculateCampaignCountersFromQueue(campaignId);
+    return { requeuedCount: resetItems.length, campaign: updatedCampaign };
+  } catch (error) {
+    console.error('Database query failed in retryFailedQueueItemsForCampaign:', error);
+    throw new Error('Erro ao recolocar falhas na fila da campanha.', { cause: error });
+  }
+}
+
 export async function skipPendingQueueItemsForPhone(
   ownerUid: string,
   phoneDigits: string,
-  reasonStatus: 'skipped_replied' | 'skipped_optout',
-  reasonText: string
+  reasonStatus: 'skipped_replied' | 'skipped_optout' = 'skipped_replied',
+  reasonText = 'Lead respondeu antes do envio programado.'
 ): Promise<number> {
   const clean = normalizeDigitsForMatch(phoneDigits);
   const suffix = clean.slice(-8);
@@ -3289,8 +4170,8 @@ export async function skipPendingQueueItemsForPhone(
     await db
       .update(campaignQueueItems)
       .set({
-        status: reasonStatus,
-        lastError: reasonText.slice(0, 300),
+        status: reasonStatus || 'skipped_replied',
+        lastError: (reasonText || 'Lead respondeu antes do envio programado.').slice(0, 300),
         processedAt: new Date(),
         updatedAt: new Date(),
       })
@@ -3629,27 +4510,59 @@ export async function findOriginOutboundMessageForPhone(
   rawPhone: string,
   fallbackLeadId?: string
 ) {
-  const target = normalizeDigitsForMatch(rawPhone);
-  const tail = target.slice(-8);
-
-  const recentMessages = await db
-    .select()
-    .from(messageLogs)
-    .where(eq(messageLogs.ownerUid, uid))
-    .orderBy(desc(messageLogs.createdAt));
+  const [recentMessages, sentQueue] = await Promise.all([
+    db
+      .select()
+      .from(messageLogs)
+      .where(eq(messageLogs.ownerUid, uid))
+      .orderBy(desc(messageLogs.createdAt)),
+    db
+      .select()
+      .from(campaignQueueItems)
+      .where(and(eq(campaignQueueItems.ownerUid, uid), eq(campaignQueueItems.status, 'sent')))
+      .orderBy(desc(campaignQueueItems.processedAt)),
+  ]);
 
   const outboundMatches = recentMessages.filter((m) => {
     if (m.direction !== 'outbound') return false;
     if (fallbackLeadId && !fallbackLeadId.startsWith('direct') && m.leadId === fallbackLeadId) {
       return true;
     }
-    const mp = normalizeDigitsForMatch(m.phone);
-    return (target.length >= 8 && mp === target) || (tail.length >= 8 && mp.endsWith(tail));
+    return phonesMatchBR(m.phone, rawPhone);
   });
 
-  if (outboundMatches.length === 0) return null;
-  const withTemplate = outboundMatches.find((m) => Boolean(m.templateId));
-  return withTemplate || outboundMatches[0];
+  if (outboundMatches.length > 0) {
+    const withTemplate = outboundMatches.find((m) => Boolean(m.templateId));
+    return withTemplate || outboundMatches[0];
+  }
+
+  const queueMatch = sentQueue.find((q) => {
+    if (fallbackLeadId && !fallbackLeadId.startsWith('direct') && q.leadId === fallbackLeadId) {
+      return true;
+    }
+    return phonesMatchBR(q.phone, rawPhone);
+  });
+
+  if (!queueMatch) return null;
+  return {
+    id: queueMatch.id,
+    ownerUid: queueMatch.ownerUid,
+    instanceId: queueMatch.instanceId,
+    leadId: queueMatch.leadId,
+    campaignId: queueMatch.campaignId,
+    templateId: queueMatch.templateId,
+    templateName: queueMatch.templateName,
+    templateCategory: queueMatch.templateCategory,
+    leadName: queueMatch.leadName,
+    phone: queueMatch.phone,
+    direction: 'outbound',
+    body: queueMatch.renderedBody,
+    status: 'sent',
+    errorMessage: '',
+    externalId: queueMatch.externalMessageId,
+    aiAgentId: '',
+    createdAt: queueMatch.processedAt || queueMatch.createdAt,
+  };
 }
 
 export interface TemplateAnalyticsFilters {
@@ -4120,6 +5033,287 @@ export async function getTemplateAnalyticsForUser(
     filters,
   });
 }
+
+// =========================================================================
+// Exclusive Legal Process Concierge & DataJud Database Helpers
+// =========================================================================
+
+export async function getLegalProcessConfigForUser(uid: string) {
+  const rows = await db
+    .select()
+    .from(legalProcessConfigs)
+    .where(eq(legalProcessConfigs.ownerUid, uid));
+  if (rows[0]) {
+    return rows[0];
+  }
+  const [inserted] = await db
+    .insert(legalProcessConfigs)
+    .values({
+      ownerUid: uid,
+      enabled: true,
+      instanceId: 'all',
+      sheetUrl: '',
+      sheetProvider: 'manual',
+      autoSyncOnMessage: true,
+      lastSyncStatus: '',
+      lastSyncCount: 0,
+    })
+    .onConflictDoNothing()
+    .returning();
+  if (inserted) return inserted;
+  const [refetched] = await db
+    .select()
+    .from(legalProcessConfigs)
+    .where(eq(legalProcessConfigs.ownerUid, uid));
+  return refetched;
+}
+
+export async function upsertLegalProcessConfigForUser(
+  uid: string,
+  patch: Partial<{
+    enabled: boolean;
+    instanceId: string;
+    sheetUrl: string;
+    sheetProvider: string;
+    autoSyncOnMessage: boolean;
+    lastSyncedAt: Date | null;
+    lastSyncStatus: string;
+    lastSyncCount: number;
+  }>
+) {
+  const existing = await getLegalProcessConfigForUser(uid);
+  const [updated] = await db
+    .update(legalProcessConfigs)
+    .set({
+      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+      ...(patch.instanceId !== undefined
+        ? { instanceId: patch.instanceId.trim().slice(0, 128) || 'all' }
+        : {}),
+      ...(patch.sheetUrl !== undefined ? { sheetUrl: patch.sheetUrl.trim().slice(0, 1500) } : {}),
+      ...(patch.sheetProvider !== undefined
+        ? { sheetProvider: patch.sheetProvider.trim().slice(0, 40) }
+        : {}),
+      ...(patch.autoSyncOnMessage !== undefined
+        ? { autoSyncOnMessage: Boolean(patch.autoSyncOnMessage) }
+        : {}),
+      ...(patch.lastSyncedAt !== undefined ? { lastSyncedAt: patch.lastSyncedAt } : {}),
+      ...(patch.lastSyncStatus !== undefined
+        ? { lastSyncStatus: patch.lastSyncStatus.trim().slice(0, 400) }
+        : {}),
+      ...(patch.lastSyncCount !== undefined
+        ? { lastSyncCount: Math.max(0, Math.round(patch.lastSyncCount)) }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(legalProcessConfigs.ownerUid, existing.ownerUid))
+    .returning();
+  return updated || existing;
+}
+
+export async function listLegalClientsForUser(uid: string) {
+  return db
+    .select()
+    .from(legalClients)
+    .where(eq(legalClients.ownerUid, uid))
+    .orderBy(asc(legalClients.clientName));
+}
+
+export async function findLegalClientByCpfForUser(uid: string, rawCpf: string) {
+  const cpfDigits = normalizeCpf(rawCpf);
+  if (!cpfDigits) return null;
+  const rows = await db
+    .select()
+    .from(legalClients)
+    .where(and(eq(legalClients.ownerUid, uid), eq(legalClients.cpfDigits, cpfDigits)));
+  return rows[0] || null;
+}
+
+export async function upsertLegalClientForUser(
+  uid: string,
+  data: {
+    id?: string;
+    clientName: string;
+    cpf: string;
+    processNumber: string;
+    tribunal: string;
+    source?: string;
+  }
+) {
+  const clientName = (data.clientName || '').trim().slice(0, 160);
+  const cpfDigits = normalizeCpf(data.cpf || '');
+  const processDigits = normalizeProcessDigits(data.processNumber || '');
+  const tribunalSlug = normalizeTribunalSlug(data.tribunal || '');
+
+  if (clientName.length < 2) {
+    throw new BadRequestError('Coluna A (Nome do Cliente) é obrigatória.');
+  }
+  if (!cpfDigits) {
+    throw new BadRequestError('Coluna B (CPF) deve conter 11 dígitos válidos.');
+  }
+  if (processDigits.length < 10) {
+    throw new BadRequestError('Coluna C (Número do Processo CNJ) é obrigatória.');
+  }
+  if (!tribunalSlug) {
+    throw new BadRequestError('Coluna D (Tribunal, ex: TRT2, TRT15, TST) é obrigatória.');
+  }
+
+  const formattedProcess = formatCnjProcess(processDigits);
+  const formattedTribunal = formatTribunalDisplay(tribunalSlug);
+  const source = (data.source || 'manual').trim().slice(0, 40);
+
+  if (data.id) {
+    const [updatedById] = await db
+      .update(legalClients)
+      .set({
+        clientName,
+        cpfDigits,
+        processNumber: formattedProcess,
+        tribunal: formattedTribunal,
+        source,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(legalClients.id, data.id), eq(legalClients.ownerUid, uid)))
+      .returning();
+    if (updatedById) return updatedById;
+  }
+
+  const existing = await findLegalClientByCpfForUser(uid, cpfDigits);
+  if (existing) {
+    const [updated] = await db
+      .update(legalClients)
+      .set({
+        clientName,
+        processNumber: formattedProcess,
+        tribunal: formattedTribunal,
+        source,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(legalClients.id, existing.id), eq(legalClients.ownerUid, uid)))
+      .returning();
+    return updated;
+  }
+
+  const [inserted] = await db
+    .insert(legalClients)
+    .values({
+      id: makeId('lcli'),
+      ownerUid: uid,
+      clientName,
+      cpfDigits,
+      processNumber: formattedProcess,
+      tribunal: formattedTribunal,
+      source,
+    })
+    .returning();
+  return inserted;
+}
+
+export async function replaceOrUpsertSyncedLegalClientsForUser(
+  uid: string,
+  rows: Array<{
+    clientName: string;
+    cpfDigits: string;
+    processNumber: string;
+    tribunal: string;
+  }>,
+  source: string,
+  replaceSyncedSource = false
+) {
+  if (replaceSyncedSource) {
+    await db
+      .delete(legalClients)
+      .where(and(eq(legalClients.ownerUid, uid), eq(legalClients.source, source)));
+  }
+
+  let savedCount = 0;
+  for (const row of rows.slice(0, 5000)) {
+    const cpfDigits = normalizeCpf(row.cpfDigits);
+    const processDigits = normalizeProcessDigits(row.processNumber);
+    const tribunalSlug = normalizeTribunalSlug(row.tribunal);
+    if (!row.clientName?.trim() || !cpfDigits || !processDigits || !tribunalSlug) continue;
+
+    await upsertLegalClientForUser(uid, {
+      clientName: row.clientName,
+      cpf: cpfDigits,
+      processNumber: processDigits,
+      tribunal: tribunalSlug,
+      source,
+    });
+    savedCount += 1;
+  }
+
+  return savedCount;
+}
+
+export async function deleteLegalClientForUser(uid: string, clientId: string) {
+  await db
+    .delete(legalClients)
+    .where(and(eq(legalClients.id, clientId), eq(legalClients.ownerUid, uid)));
+}
+
+export async function listLegalConsultationsForUser(uid: string) {
+  return db
+    .select()
+    .from(legalConsultations)
+    .where(eq(legalConsultations.ownerUid, uid))
+    .orderBy(desc(legalConsultations.createdAt));
+}
+
+export async function createLegalConsultationForUser(
+  uid: string,
+  data: {
+    sessionId?: string;
+    phone: string;
+    senderName?: string;
+    cpfQueried?: string;
+    clientNameMatched?: string;
+    processNumber?: string;
+    tribunal?: string;
+    rawMovement?: string;
+    translatedReply?: string;
+    outcome: string;
+  }
+) {
+  const [inserted] = await db
+    .insert(legalConsultations)
+    .values({
+      id: makeId('lcons'),
+      ownerUid: uid,
+      sessionId: (data.sessionId || '').slice(0, 128),
+      phone: (data.phone || '').slice(0, 40),
+      senderName: (data.senderName || '').slice(0, 140),
+      cpfQueried: (data.cpfQueried || '').slice(0, 20),
+      clientNameMatched: (data.clientNameMatched || '').slice(0, 160),
+      processNumber: (data.processNumber || '').slice(0, 40),
+      tribunal: (data.tribunal || '').slice(0, 32),
+      rawMovement: (data.rawMovement || '').slice(0, 3000),
+      translatedReply: (data.translatedReply || '').slice(0, 3000),
+      outcome: (data.outcome || 'consulted_success').slice(0, 60),
+    })
+    .returning();
+  return inserted;
+}
+
+export async function updateLeadSessionLegalStateForUser(
+  uid: string,
+  sessionId: string,
+  legalState: string,
+  legalCandidateName?: string
+) {
+  const [updated] = await db
+    .update(aiLeadSessions)
+    .set({
+      legalState: legalState.slice(0, 60),
+      ...(legalCandidateName !== undefined
+        ? { legalCandidateName: legalCandidateName.slice(0, 160) }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(aiLeadSessions.id, sessionId), eq(aiLeadSessions.ownerUid, uid)))
+    .returning();
+  return updated || null;
+}
+
 
 
 

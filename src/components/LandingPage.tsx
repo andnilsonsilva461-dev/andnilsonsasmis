@@ -204,20 +204,20 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
   }
 
   return (
-    <div className="min-h-screen bg-[#F3F4F6] text-[#090D16]">
+    <div className="min-h-screen bg-[#F8FAFC] text-[#101828]">
       {/* Strict 3-Zone 56px Top Bar Contract */}
-      <header className="sticky top-0 z-30 h-14 border-b border-[#E2E5EB] bg-white/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-14 border-b border-[#EAECF0] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-8 px-6">
           {/* Zone 1: Single-line Brand wordmark */}
           <a
             href="#top"
-            className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#090D16] whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#101828] whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/outvance_2f0c123e.jpeg"
               alt="Outvance"
               referrerPolicy="no-referrer"
-              className="h-7 w-7 rounded-[6px] object-cover border border-[#E2E5EB] shrink-0"
+              className="h-7 w-7 rounded-[6px] object-cover border border-[#EAECF0] shrink-0"
             />
             <span>Outvance</span>
           </a>
@@ -225,35 +225,35 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
           {/* Zone 2: 5 single-line text nav links */}
           <nav
             aria-label="Navegação da página"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#475569]"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#475467]"
           >
             <a
               href="#como-funciona"
-              className="hover:text-[#090D16] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
+              className="hover:text-[#101828] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
             >
               Como funciona
             </a>
             <a
               href="#simulador"
-              className="hover:text-[#090D16] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
+              className="hover:text-[#101828] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
             >
               Simulador
             </a>
             <a
               href="#recursos"
-              className="hover:text-[#090D16] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
+              className="hover:text-[#101828] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
             >
               Recursos
             </a>
             <a
               href="#planos"
-              className="hover:text-[#090D16] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
+              className="hover:text-[#101828] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
             >
               Planos
             </a>
             <a
               href="#cadastro"
-              className="hover:text-[#090D16] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
+              className="hover:text-[#101828] hover:underline underline-offset-4 transition-colors duration-150 whitespace-nowrap shrink-0"
             >
               Cadastro
             </a>
@@ -276,25 +276,25 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
       </header>
 
       {/* Architectural Light Silver-Paper Hero */}
-      <section id="top" className="border-b border-[#E2E5EB] bg-white">
+      <section id="top" className="border-b border-[#EAECF0] bg-white">
         <div className="mx-auto max-w-[1200px] px-6 py-14 md:py-20 space-y-12">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-between space-y-8">
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#475569]">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#475467]">
                   <span className="font-semibold text-[#16A34A]">Prospecção B2B via WhatsApp</span>
                   <span aria-hidden="true">·</span>
                   <span>Acesso privado sob aprovação</span>
                 </div>
 
                 <h1
-                  className="font-display font-bold tracking-tight text-[#090D16] leading-[1.06] [text-wrap:balance]"
+                  className="font-display font-bold tracking-tight text-[#101828] leading-[1.06] [text-wrap:balance]"
                   style={{ fontSize: 'clamp(2.25rem, 3.8vw, 3.25rem)' }}
                 >
                   Prospecção no WhatsApp com sorteio anti-ban, Google Maps e agente 24/7
                 </h1>
 
-                <p className="text-base sm:text-[17px] text-[#475569] leading-relaxed max-w-[56ch]">
+                <p className="text-base sm:text-[17px] text-[#475467] leading-relaxed max-w-[56ch]">
                   Importe empresas do Google Maps, sorteie até 10 variações reais de mensagem para preservar seus chips e conduza negociações pelo Inbox e agentes de IA em um único workspace.
                 </p>
               </div>
@@ -313,7 +313,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
                   <a
                     href="#simulador"
-                    className="inline-flex h-11 items-center rounded-[8px] border border-[#E2E5EB] bg-white px-5 text-sm font-medium text-[#090D16] hover:bg-[#F8F9FB] transition-colors duration-150 whitespace-nowrap shrink-0"
+                    className="inline-flex h-11 items-center rounded-[8px] border border-[#EAECF0] bg-white px-5 text-sm font-medium text-[#101828] hover:bg-[#F9FAFB] transition-colors duration-150 whitespace-nowrap shrink-0"
                   >
                     Ver simulador interativo
                   </a>
@@ -321,7 +321,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
                 {authError && <Alert variant="error">{authError}</Alert>}
 
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#667085]">
                   Já teve seu cadastro aprovado? Clique em{' '}
                   <button
                     type="button"
@@ -337,7 +337,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
             </div>
 
             <div className="lg:col-span-6">
-              <div className="h-full min-h-[340px] overflow-hidden rounded-[12px] border border-[#E2E5EB] bg-[#0A0F1A]">
+              <div className="h-full min-h-[340px] overflow-hidden rounded-[12px] border border-[#EAECF0] bg-[#0B0F17]">
                 {!heroImgFailed ? (
                   <img
                     src="/src/assets/images/hero_3d_cadence_hub_1794837311650.jpg"
@@ -347,8 +347,8 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full min-h-[340px] flex-col items-center justify-center bg-[#0A0F1A] p-8 text-center">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-[10px] border border-slate-800 bg-[#101726] text-[#16A34A] mb-3">
+                  <div className="flex h-full min-h-[340px] flex-col items-center justify-center bg-[#0B0F17] p-8 text-center">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-[10px] border border-slate-800 bg-[#111622] text-[#16A34A] mb-3">
                       <QrCode className="h-8 w-8" aria-hidden="true" />
                     </div>
                     <p className="font-display text-lg font-bold text-white">
@@ -364,24 +364,24 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
           </div>
 
           {/* Unified Full-Width 4-Cell Quantified Strip */}
-          <div className="rounded-[12px] border border-[#E2E5EB] bg-[#F8F9FB] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#E2E5EB]">
+          <div className="rounded-[12px] border border-[#EAECF0] bg-[#F9FAFB] overflow-hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#EAECF0]">
             <div className="p-5 space-y-1">
-              <p className="font-display text-2xl font-bold text-[#090D16] tabular-nums">
+              <p className="font-display text-2xl font-bold text-[#101828] tabular-nums">
                 Até 10 chips
               </p>
-              <p className="text-sm font-semibold text-[#090D16]">Conexões simultâneas</p>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-sm font-semibold text-[#101828]">Conexões simultâneas</p>
+              <p className="text-xs text-[#667085]">
                 Rodízio automático entre aparelhos conectados no servidor.
               </p>
             </div>
 
             <div className="p-5 space-y-1">
               <p className="font-display text-2xl font-bold text-[#16A34A] tabular-nums">
-                5.000 msgs/dia
+                Fila contínua
               </p>
-              <p className="text-sm font-semibold text-[#090D16]">Cadência inteligente</p>
-              <p className="text-xs text-[#64748B]">
-                Pausas em lote, intervalos randômicos e digitação simulada.
+              <p className="text-sm font-semibold text-[#101828]">Cadência inteligente</p>
+              <p className="text-xs text-[#667085]">
+                Pausas em lote, intervalos randômicos, retentativas e digitação simulada.
               </p>
             </div>
 
@@ -389,8 +389,8 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
               <p className="font-display text-2xl font-bold text-[#2563EB] tabular-nums">
                 10 variações
               </p>
-              <p className="text-sm font-semibold text-[#090D16]">Sorteio anti-bloqueio</p>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-sm font-semibold text-[#101828]">Sorteio anti-bloqueio</p>
+              <p className="text-xs text-[#667085]">
                 Baralho sem repetição + Spintax para textos únicos por lead.
               </p>
             </div>
@@ -399,8 +399,8 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
               <p className="font-display text-2xl font-bold text-[#7C3AED] tabular-nums">
                 24/7 no Inbox
               </p>
-              <p className="text-sm font-semibold text-[#090D16]">Follow-up automático</p>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-sm font-semibold text-[#101828]">Follow-up automático</p>
+              <p className="text-xs text-[#667085]">
                 Gatilhos por palavra-chave, contexto ou tempo sem resposta.
               </p>
             </div>
@@ -415,15 +415,15 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
             <p className="text-xs font-semibold text-[#16A34A]">
               Arquitetura operacional
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#090D16] [text-wrap:balance]">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#101828] [text-wrap:balance]">
               Da leitura do QR Code à reunião marcada em 3 etapas diretas
             </h2>
-            <p className="text-sm sm:text-base text-[#475569]">
+            <p className="text-sm sm:text-base text-[#475467]">
               Painel construído para conduzir campanhas completas sem planilhas desconectadas nem rotinas manuais repetitivas.
             </p>
           </div>
 
-          <div className="rounded-[12px] border border-[#E2E5EB] bg-white overflow-hidden grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E2E5EB]">
+          <div className="rounded-[12px] border border-[#EAECF0] bg-white overflow-hidden grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#EAECF0]">
             <div className="p-6 space-y-3.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums">
@@ -431,10 +431,10 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 </span>
                 <QrCode className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
               </div>
-              <h3 className="font-display text-lg font-bold text-[#090D16]">
+              <h3 className="font-display text-lg font-bold text-[#101828]">
                 Pareamento instantâneo por QR Code
               </h3>
-              <p className="text-sm text-[#475569] leading-relaxed">
+              <p className="text-sm text-[#475467] leading-relaxed">
                 Conecte seu WhatsApp em segundos pelo motor nativo Baileys ou integre sua Evolution API v2, WPPConnect ou Z-API.
               </p>
             </div>
@@ -446,10 +446,10 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 </span>
                 <Users className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
               </div>
-              <h3 className="font-display text-lg font-bold text-[#090D16]">
+              <h3 className="font-display text-lg font-bold text-[#101828]">
                 Importação Instant Data Scraper
               </h3>
-              <p className="text-sm text-[#475569] leading-relaxed">
+              <p className="text-sm text-[#475467] leading-relaxed">
                 Suba o CSV do Google Maps com nome da empresa, telefone e link do mapa preservados. Exporte sua base filtrada quando quiser.
               </p>
             </div>
@@ -461,10 +461,10 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 </span>
                 <Send className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
               </div>
-              <h3 className="font-display text-lg font-bold text-[#090D16]">
+              <h3 className="font-display text-lg font-bold text-[#101828]">
                 Sorteio, digitação e follow-up
               </h3>
-              <p className="text-sm text-[#475569] leading-relaxed">
+              <p className="text-sm text-[#475467] leading-relaxed">
                 O motor sorteia variações de texto sem repetir, simula digitação humana e aciona o agente ou regra quando o lead responde.
               </p>
             </div>
@@ -474,7 +474,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
         {/* Interactive Obsidian Navy Prospecting Simulator */}
         <section
           id="simulador"
-          className="rounded-[12px] border border-slate-800 bg-[#0A0F1A] p-6 sm:p-10 text-white"
+          className="rounded-[12px] border border-slate-800 bg-[#0B0F17] p-6 sm:p-10 text-white"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-5 space-y-6">
@@ -508,7 +508,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                         className={`w-full rounded-[10px] border px-4 py-3 text-left transition-colors duration-150 cursor-pointer flex items-center justify-between gap-3 ${
                           isSelected
                             ? 'border-[#16A34A] bg-[#16A34A]/15 text-white'
-                            : 'border-slate-800 bg-[#101726] text-slate-300 hover:border-slate-600 hover:text-white'
+                            : 'border-slate-800 bg-[#111622] text-slate-300 hover:border-slate-600 hover:text-white'
                         }`}
                       >
                         <div className="min-w-0">
@@ -543,7 +543,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                   className={`inline-flex h-10 items-center gap-2 rounded-[8px] border px-4 text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     showSimulatedReply
                       ? 'border-emerald-500/50 bg-[#16A34A]/15 text-emerald-300'
-                      : 'border-slate-700 bg-[#101726] text-slate-300 hover:text-white'
+                      : 'border-slate-700 bg-[#111622] text-slate-300 hover:text-white'
                   }`}
                 >
                   <Workflow className="h-4 w-4" aria-hidden="true" />
@@ -556,8 +556,8 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
             {/* Clean Chat Preview */}
             <div className="lg:col-span-7">
-              <div className="rounded-[12px] border border-slate-800 bg-[#101726] overflow-hidden">
-                <div className="border-b border-slate-800 bg-[#0D1321] px-5 py-3.5 flex items-center justify-between gap-4">
+              <div className="rounded-[12px] border border-slate-800 bg-[#111622] overflow-hidden">
+                <div className="border-b border-slate-800 bg-[#0E131D] px-5 py-3.5 flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white truncate">
                       {activeDemo.businessName}
@@ -583,7 +583,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
                   {showSimulatedReply && (
                     <>
-                      <div className="mr-auto max-w-[80%] rounded-[10px] border border-slate-700 bg-[#0D1321] px-4 py-3 text-sm text-slate-100 space-y-1">
+                      <div className="mr-auto max-w-[80%] rounded-[10px] border border-slate-700 bg-[#0E131D] px-4 py-3 text-sm text-slate-100 space-y-1">
                         <p className="text-[11px] font-semibold text-slate-400">
                           Cliente respondeu
                         </p>
@@ -600,7 +600,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                   )}
                 </div>
 
-                <div className="border-t border-slate-800 bg-[#0D1321] px-5 py-3 flex items-center justify-between gap-3 text-xs text-slate-400">
+                <div className="border-t border-slate-800 bg-[#0E131D] px-5 py-3 flex items-center justify-between gap-3 text-xs text-slate-400">
                   <span className="flex items-center gap-2 truncate">
                     <MessageSquare className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
                     <span className="truncate">
@@ -626,7 +626,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
             <p className="text-xs font-semibold text-[#16A34A]">
               Engenharia e produtividade
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#090D16] [text-wrap:balance]">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#101828] [text-wrap:balance]">
               Tudo que um time comercial precisa em um painel único
             </h2>
           </div>
@@ -637,14 +637,14 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 <p className="text-xs font-medium text-[#2563EB]">
                   Google Maps · Instant Data Scraper · CSV
                 </p>
-                <h3 className="font-display text-xl font-bold text-[#090D16]">
+                <h3 className="font-display text-xl font-bold text-[#101828]">
                   Importação inteligente de leads do Google Maps e CRM com funil
                 </h3>
-                <p className="text-sm text-[#475569] leading-relaxed">
+                <p className="text-sm text-[#475467] leading-relaxed">
                   Suba arquivos CSV extraídos direto do Google Maps preservando nome completo da empresa, WhatsApp e link do mapa. Filtre por estágio e exporte a base completa ou filtrada em 1 clique.
                 </p>
               </div>
-              <div className="h-64 sm:h-72 border-t border-[#E2E5EB] bg-[#F8F9FB] overflow-hidden">
+              <div className="h-64 sm:h-72 border-t border-[#EAECF0] bg-[#F9FAFB] overflow-hidden">
                 {!mapsImgFailed ? (
                   <img
                     src="/src/assets/images/bento_3d_maps_leads_1794837312094.jpg"
@@ -654,9 +654,9 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full items-center justify-center bg-[#F8F9FB] p-6 text-center">
+                  <div className="flex h-full items-center justify-center bg-[#F9FAFB] p-6 text-center">
                     <MapPin className="h-6 w-6 text-[#2563EB] mr-2" aria-hidden="true" />
-                    <span className="font-semibold text-[#090D16]">
+                    <span className="font-semibold text-[#101828]">
                       Leads do Google Maps organizados no CRM
                     </span>
                   </div>
@@ -669,14 +669,14 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 <p className="text-xs font-medium text-[#7C3AED]">
                   Respostas, Inbox ao vivo e Print por IA
                 </p>
-                <h3 className="font-display text-xl font-bold text-[#090D16]">
+                <h3 className="font-display text-xl font-bold text-[#101828]">
                   Agentes IA na conversa ou por print de tela
                 </h3>
-                <p className="text-sm text-[#475569] leading-relaxed">
+                <p className="text-sm text-[#475467] leading-relaxed">
                   Coloque um agente para atender direto no WhatsApp conectado com limite de orçamento ou envie o print da conversa se o celular cair e receba a resposta pronta.
                 </p>
               </div>
-              <div className="h-64 sm:h-72 border-t border-[#E2E5EB] bg-[#F8F9FB] overflow-hidden">
+              <div className="h-64 sm:h-72 border-t border-[#EAECF0] bg-[#F9FAFB] overflow-hidden">
                 {!flowImgFailed ? (
                   <img
                     src="/src/assets/images/bento_3d_automation_flow_1794837312099.jpg"
@@ -686,9 +686,9 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full items-center justify-center bg-[#F8F9FB] p-6 text-center">
+                  <div className="flex h-full items-center justify-center bg-[#F9FAFB] p-6 text-center">
                     <Workflow className="h-6 w-6 text-[#7C3AED] mr-2" aria-hidden="true" />
-                    <span className="font-semibold text-[#090D16]">
+                    <span className="font-semibold text-[#101828]">
                       Motor de Automatização Outvance
                     </span>
                   </div>
@@ -699,7 +699,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
           {/* Supported Engines Table */}
           <Card padding="none" className="overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-            <div className="lg:col-span-5 p-6 sm:p-8 bg-[#0A0F1A] text-white flex flex-col justify-center space-y-3">
+            <div className="lg:col-span-5 p-6 sm:p-8 bg-[#0B0F17] text-white flex flex-col justify-center space-y-3">
               <p className="text-xs font-semibold text-emerald-400">
                 Compatibilidade multi-motor
               </p>
@@ -713,50 +713,50 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
             <div className="lg:col-span-7 overflow-x-auto bg-white">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E2E5EB] bg-[#F8F9FB] text-xs font-semibold text-[#475569]">
+                  <tr className="border-b border-[#EAECF0] bg-[#F9FAFB] text-xs font-semibold text-[#475467]">
                     <th className="px-5 py-3.5">Motor / Gateway</th>
                     <th className="px-5 py-3.5">Autenticação</th>
                     <th className="px-5 py-3.5">Infraestrutura</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E5EB] text-sm">
-                  <tr className="hover:bg-[#F8F9FB]">
-                    <td className="px-5 py-3.5 font-semibold text-[#090D16]">
+                <tbody className="divide-y divide-[#EAECF0] text-sm">
+                  <tr className="hover:bg-[#F9FAFB]">
+                    <td className="px-5 py-3.5 font-semibold text-[#101828]">
                       Baileys Multi-Device
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569]">
+                    <td className="px-5 py-3.5 text-[#475467]">
                       QR Code · Código 8 dígitos
                     </td>
                     <td className="px-5 py-3.5 text-[#16A34A] font-semibold">
                       Integrado no servidor
                     </td>
                   </tr>
-                  <tr className="hover:bg-[#F8F9FB]">
-                    <td className="px-5 py-3.5 font-semibold text-[#090D16]">
+                  <tr className="hover:bg-[#F9FAFB]">
+                    <td className="px-5 py-3.5 font-semibold text-[#101828]">
                       Evolution API v2
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569]">API Key + Webhook</td>
-                    <td className="px-5 py-3.5 text-[#475569] font-medium">
+                    <td className="px-5 py-3.5 text-[#475467]">API Key + Webhook</td>
+                    <td className="px-5 py-3.5 text-[#475467] font-medium">
                       VPS / Docker próprio
                     </td>
                   </tr>
-                  <tr className="hover:bg-[#F8F9FB]">
-                    <td className="px-5 py-3.5 font-semibold text-[#090D16]">
+                  <tr className="hover:bg-[#F9FAFB]">
+                    <td className="px-5 py-3.5 font-semibold text-[#101828]">
                       WPPConnect Server
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569]">
+                    <td className="px-5 py-3.5 text-[#475467]">
                       Bearer Token + QR Base64
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569]">
+                    <td className="px-5 py-3.5 text-[#475467]">
                       Servidor Node externo
                     </td>
                   </tr>
-                  <tr className="hover:bg-[#F8F9FB]">
-                    <td className="px-5 py-3.5 font-semibold text-[#090D16]">Z-API</td>
-                    <td className="px-5 py-3.5 text-[#475569]">
+                  <tr className="hover:bg-[#F9FAFB]">
+                    <td className="px-5 py-3.5 font-semibold text-[#101828]">Z-API</td>
+                    <td className="px-5 py-3.5 text-[#475467]">
                       Instance ID + Client-Token
                     </td>
-                    <td className="px-5 py-3.5 text-[#475569] font-medium">
+                    <td className="px-5 py-3.5 text-[#475467] font-medium">
                       Gateway gerenciado
                     </td>
                   </tr>
@@ -772,10 +772,10 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
             <p className="text-xs font-semibold text-[#16A34A]">
               Assinatura mensal sem fidelidade
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#090D16] [text-wrap:balance]">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#101828] [text-wrap:balance]">
               Escolha o plano ideal para o volume da sua operação
             </h2>
-            <p className="text-sm sm:text-base text-[#475569]">
+            <p className="text-sm sm:text-base text-[#475467]">
               Todos os planos passam por cadastro prévio e validação da equipe para manter a reputação e estabilidade dos envios.
             </p>
           </div>
@@ -785,26 +785,30 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
               <div className="space-y-4">
                 <div className="flex items-baseline justify-between gap-4">
                   <div>
-                    <p className="text-xs font-medium text-[#64748B]">
+                    <p className="text-xs font-medium text-[#667085]">
                       Para empresas e SDRs individuais
                     </p>
-                    <h3 className="font-display text-2xl font-bold text-[#090D16] mt-1">
+                    <h3 className="font-display text-2xl font-bold text-[#101828] mt-1">
                       Plano Pro
                     </h3>
                   </div>
                   <div className="text-right">
-                    <span className="font-display text-3xl font-bold text-[#090D16] tabular-nums">
+                    <span className="font-display text-3xl font-bold text-[#101828] tabular-nums">
                       R$ 149
                     </span>
-                    <span className="text-xs text-[#64748B]">/mês</span>
+                    <span className="text-xs text-[#667085]">/mês</span>
                   </div>
                 </div>
 
-                <p className="text-sm text-[#475569]">
-                  Estrutura diária para prospectar novos clientes com múltiplos chips e automação de respostas no WhatsApp.
+                <p className="text-sm text-[#475467]">
+                  Liberação exclusiva do Disparador em massa no WhatsApp com proteção de chip e fila persistente contínua.
                 </p>
 
-                <ul className="space-y-2.5 border-t border-[#E2E5EB] pt-4 text-sm text-[#475569]">
+                <ul className="space-y-2.5 border-t border-[#EAECF0] pt-4 text-sm text-[#475467]">
+                  <li className="flex items-center gap-2.5">
+                    <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">Acesso exclusivo ao Disparador em massa</span>
+                  </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
                     <span className="tabular-nums">Até 3 conexões WhatsApp simultâneas</span>
@@ -815,11 +819,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">1.000 disparos reais/dia com rodízio de chips</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">15 regras de automatização e follow-up</span>
+                    <span className="tabular-nums">Fila persistente contínua sem teto diário artificial</span>
                   </li>
                 </ul>
               </div>
@@ -837,34 +837,38 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
             <Card
               padding="lg"
-              className="border-[#090D16] flex flex-col justify-between space-y-6"
+              className="border-[#16A36A] ring-1 ring-[#16A36A]/20 flex flex-col justify-between space-y-6"
             >
               <div className="space-y-4">
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2">
-                      <p className="text-xs font-medium text-[#64748B]">
+                      <p className="text-xs font-medium text-[#667085]">
                         Para assessorias e times comerciais
                       </p>
                       <Badge variant="green">Recomendado</Badge>
                     </div>
-                    <h3 className="font-display text-2xl font-bold text-[#090D16] mt-1">
+                    <h3 className="font-display text-2xl font-bold text-[#101828] mt-1">
                       Plano Escala
                     </h3>
                   </div>
                   <div className="text-right">
-                    <span className="font-display text-3xl font-bold text-[#090D16] tabular-nums">
+                    <span className="font-display text-3xl font-bold text-[#101828] tabular-nums">
                       R$ 349
                     </span>
-                    <span className="text-xs text-[#64748B]">/mês</span>
+                    <span className="text-xs text-[#667085]">/mês</span>
                   </div>
                 </div>
 
-                <p className="text-sm text-[#475569]">
-                  Máxima capacidade para assessorias de growth e times comerciais que operam múltiplas campanhas paralelas.
+                <p className="text-sm text-[#475467]">
+                  Acesso completo ao Disparador + Agentes de IA vendedores, Inbox ao vivo, Automações e Responder por Print.
                 </p>
 
-                <ul className="space-y-2.5 border-t border-[#E2E5EB] pt-4 text-sm text-[#475569]">
+                <ul className="space-y-2.5 border-t border-[#EAECF0] pt-4 text-sm text-[#475467]">
+                  <li className="flex items-center gap-2.5">
+                    <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">Disparador + Agentes IA, Inbox e Funil Autônomo</span>
+                  </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
                     <span className="tabular-nums">Até 10 conexões WhatsApp simultâneas</span>
@@ -875,11 +879,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">5.000 disparos reais/dia com balanceamento</span>
-                  </li>
-                  <li className="flex items-center gap-2.5">
-                    <Check className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">Até 100 fluxos completos de automatização</span>
+                    <span className="tabular-nums">Até 100 fluxos completos de automatização e Responder por Print</span>
                   </li>
                 </ul>
               </div>
@@ -900,22 +900,22 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
         {/* Split-Pane Access Registration Section */}
         <section
           id="cadastro"
-          className="rounded-[12px] border border-[#E2E5EB] bg-white p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-10"
+          className="rounded-[12px] border border-[#EAECF0] bg-white p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-10"
         >
           <div className="lg:col-span-5 space-y-5">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#475569]">
+            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#475467]">
               <LockKeyhole className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
               <span>Acesso exclusivo mediante aprovação</span>
             </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#090D16] [text-wrap:balance]">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#101828] [text-wrap:balance]">
               Faça seu cadastro para liberar o acesso ao painel
             </h2>
-            <p className="text-sm text-[#475569] leading-relaxed">
+            <p className="text-sm text-[#475467] leading-relaxed">
               O painel Outvance não é aberto para visitantes aleatórios. Preencha os dados ao lado e sua solicitação será enviada imediatamente para a análise de{' '}
-              <span className="font-semibold text-[#090D16]">{DEFAULT_OWNER_EMAIL}</span>.
+              <span className="font-semibold text-[#101828]">{DEFAULT_OWNER_EMAIL}</span>.
             </p>
 
-            <div className="space-y-3 border-t border-[#E2E5EB] pt-5 text-sm text-[#475569]">
+            <div className="space-y-3 border-t border-[#EAECF0] pt-5 text-sm text-[#475467]">
               <div className="flex items-start gap-3">
                 <span className="font-mono text-xs font-bold text-[#16A34A] tabular-nums mt-0.5">
                   01
@@ -946,12 +946,12 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                     aria-hidden="true"
                   />
                   <div className="space-y-1">
-                    <h3 className="font-display text-xl font-bold text-[#090D16]">
+                    <h3 className="font-display text-xl font-bold text-[#101828]">
                       {submitted.alreadyApproved
                         ? 'Seu e-mail já está aprovado!'
                         : 'Cadastro enviado para aprovação!'}
                     </h3>
-                    <p className="text-sm text-[#475569]">
+                    <p className="text-sm text-[#475467]">
                       {submitted.alreadyApproved
                         ? 'Você já possui acesso liberado. Clique abaixo para entrar com sua conta Google.'
                         : `Recebemos os dados de ${submitted.fullName} (${submitted.companyName}). O pedido já foi encaminhado para ${submitted.ownerEmail}.`}
@@ -959,17 +959,17 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                   </div>
                 </div>
 
-                <div className="rounded-[10px] border border-[#E2E5EB] bg-white p-4 text-xs text-[#475569] space-y-1.5">
+                <div className="rounded-[10px] border border-[#EAECF0] bg-white p-4 text-xs text-[#475467] space-y-1.5">
                   <p>
-                    <span className="font-semibold text-[#090D16]">E-mail cadastrado:</span>{' '}
+                    <span className="font-semibold text-[#101828]">E-mail cadastrado:</span>{' '}
                     <span className="font-mono">{submitted.email}</span>
                   </p>
                   <p>
-                    <span className="font-semibold text-[#090D16]">WhatsApp:</span>{' '}
+                    <span className="font-semibold text-[#101828]">WhatsApp:</span>{' '}
                     <span className="font-mono">{submitted.whatsapp}</span>
                   </p>
                   <p>
-                    <span className="font-semibold text-[#090D16]">Plano escolhido:</span>{' '}
+                    <span className="font-semibold text-[#101828]">Plano escolhido:</span>{' '}
                     {submitted.requestedPlan === 'escala' ? 'Plano Escala' : 'Plano Pro'}
                   </p>
                 </div>
@@ -991,9 +991,9 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
 
                   <a
                     href={buildMailtoHref(submitted)}
-                    className="inline-flex h-10 items-center gap-2 rounded-[8px] border border-[#E2E5EB] bg-white px-4 text-sm font-medium text-[#090D16] hover:bg-[#F8F9FB] transition-colors"
+                    className="inline-flex h-10 items-center gap-2 rounded-[8px] border border-[#EAECF0] bg-white px-4 text-sm font-medium text-[#101828] hover:bg-[#F9FAFB] transition-colors"
                   >
-                    <Mail className="h-4 w-4 text-[#475569]" aria-hidden="true" />
+                    <Mail className="h-4 w-4 text-[#475467]" aria-hidden="true" />
                     <span>Enviar cópia por e-mail</span>
                   </a>
 
@@ -1052,7 +1052,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[#475569]">
+                  <label className="block text-xs font-medium text-[#475467]">
                     Plano desejado
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1061,15 +1061,15 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                       onClick={() => setRequestedPlan('pro')}
                       className={`rounded-[10px] border px-4 py-3 text-left transition-colors duration-150 cursor-pointer ${
                         requestedPlan === 'pro'
-                          ? 'border-[#090D16] bg-[#F8F9FB] text-[#090D16]'
-                          : 'border-[#E2E5EB] bg-white text-[#475569] hover:border-slate-300'
+                          ? 'border-[#16A36A] bg-[#ECFDF5]/60 text-[#101828]'
+                          : 'border-[#EAECF0] bg-white text-[#475467] hover:border-slate-300'
                       }`}
                     >
-                      <span className="block text-sm font-bold text-[#090D16]">
+                      <span className="block text-sm font-bold text-[#101828]">
                         Plano Pro · R$ 149/mês
                       </span>
-                      <span className="block font-mono text-xs text-[#64748B] tabular-nums">
-                        3 chips · 5.000 leads · 1.000 msgs/dia
+                      <span className="block text-xs text-[#667085] tabular-nums">
+                        3 chips · 5.000 leads · Fila contínua
                       </span>
                     </button>
 
@@ -1078,15 +1078,15 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                       onClick={() => setRequestedPlan('escala')}
                       className={`rounded-[10px] border px-4 py-3 text-left transition-colors duration-150 cursor-pointer ${
                         requestedPlan === 'escala'
-                          ? 'border-[#090D16] bg-[#F8F9FB] text-[#090D16]'
-                          : 'border-[#E2E5EB] bg-white text-[#475569] hover:border-slate-300'
+                          ? 'border-[#16A36A] bg-[#ECFDF5]/60 text-[#101828]'
+                          : 'border-[#EAECF0] bg-white text-[#475467] hover:border-slate-300'
                       }`}
                     >
-                      <span className="block text-sm font-bold text-[#090D16]">
+                      <span className="block text-sm font-bold text-[#101828]">
                         Plano Escala · R$ 349/mês
                       </span>
-                      <span className="block font-mono text-xs text-[#64748B] tabular-nums">
-                        10 chips · 25.000 leads · 5.000 msgs/dia
+                      <span className="block text-xs text-[#667085] tabular-nums">
+                        10 chips · 25.000 leads · Fila ilimitada
                       </span>
                     </button>
                   </div>
@@ -1116,7 +1116,7 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Button>
 
-                  <span className="text-xs text-[#64748B]">
+                  <span className="text-xs text-[#667085]">
                     Envio direto para aprovação administrativa
                   </span>
                 </div>
@@ -1128,25 +1128,25 @@ export function LandingPage({ onSignIn, authLoading, authError }: LandingPagePro
         {/* Quiet Editorial Footer */}
         <footer
           id="seguranca"
-          className="border-t border-[#E2E5EB] pt-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
+          className="border-t border-[#EAECF0] pt-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6"
         >
           <div className="flex items-start gap-3.5 max-w-2xl">
             <ShieldCheck className="h-5 w-5 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
             <div className="space-y-1">
-              <h3 className="font-display text-base font-semibold text-[#090D16]">
+              <h3 className="font-display text-base font-semibold text-[#101828]">
                 Proteção anti-bloqueio incorporada no motor de envio
               </h3>
-              <p className="text-sm text-[#475569]">
+              <p className="text-sm text-[#475467]">
                 Utilize chips aquecidos, ative o baralho de 3 a 10 variações com Spintax e mantenha pausas automáticas em lote para preservar a reputação dos seus números.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-6 text-xs text-[#64748B] whitespace-nowrap shrink-0">
-            <a href="#planos" className="hover:text-[#090D16] hover:underline">
+          <div className="flex items-center gap-6 text-xs text-[#667085] whitespace-nowrap shrink-0">
+            <a href="#planos" className="hover:text-[#101828] hover:underline">
               Planos
             </a>
-            <a href="#cadastro" className="hover:text-[#090D16] hover:underline">
+            <a href="#cadastro" className="hover:text-[#101828] hover:underline">
               Cadastro
             </a>
             <span>Outvance · Prospecção B2B</span>

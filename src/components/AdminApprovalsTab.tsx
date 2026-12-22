@@ -33,6 +33,7 @@ import {
   PageHeader,
   Select,
   Skeleton,
+  Tabs,
 } from './ui';
 
 interface AdminApprovalsTabProps {
@@ -355,8 +356,8 @@ export function AdminApprovalsTab({
     <div className="space-y-6">
       <PageHeader
         icon={<ShieldCheck className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />}
-        iconTone="purple"
-        title="Painel Admin · Liberação de Acessos"
+        breadcrumbs={[{ label: 'Gestão' }, { label: 'Painel administrativo' }]}
+        title="Liberação de Acessos"
         subtitle={`Logado como administrador (${profile.email}). Nenhuma pessoa cadastrada entra no sistema sem sua confirmação.`}
         actions={
           <Button
@@ -376,45 +377,45 @@ export function AdminApprovalsTab({
 
       {/* Unified 3-cell Admin Telemetry Ribbon */}
       <Card padding="none" className="overflow-hidden">
-        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E5EB] dark:divide-slate-800">
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#EAECF0] dark:divide-slate-800">
           <div className="p-5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+              <span className="text-xs font-medium text-[#667085] dark:text-slate-400">
                 Aguardando confirmação
               </span>
               {counts.pending > 0 && <Badge variant="amber">Fila ativa</Badge>}
             </div>
-            <p className="font-display text-3xl font-bold text-[#090D16] tabular-nums dark:text-white">
+            <p className="font-display text-3xl font-bold text-[#101828] tabular-nums dark:text-white">
               {counts.pending}
             </p>
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#667085] dark:text-slate-400">
               Solicitações pendentes na fila
             </p>
           </div>
 
           <div className="p-5 space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+              <span className="text-xs font-medium text-[#667085] dark:text-slate-400">
                 Acessos confirmados
               </span>
               <Badge variant="green">Liberados</Badge>
             </div>
-            <p className="font-display text-3xl font-bold text-[#16A34A] tabular-nums dark:text-emerald-400">
+            <p className="font-display text-3xl font-bold text-[#16A36A] tabular-nums dark:text-emerald-400">
               {counts.approved}
             </p>
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#667085] dark:text-slate-400">
               Contas ativas no workspace
             </p>
           </div>
 
           <div className="p-5 space-y-1">
-            <span className="block text-xs font-medium text-[#64748B] dark:text-slate-400">
+            <span className="block text-xs font-medium text-[#667085] dark:text-slate-400">
               Total de cadastros
             </span>
-            <p className="font-display text-3xl font-bold text-[#090D16] tabular-nums dark:text-white">
+            <p className="font-display text-3xl font-bold text-[#101828] tabular-nums dark:text-white">
               {counts.total}
             </p>
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#667085] dark:text-slate-400">
               Solicitações recebidas pela plataforma
             </p>
           </div>
@@ -424,21 +425,21 @@ export function AdminApprovalsTab({
       {/* Manual Pre-approval / Direct User Release */}
       <Card padding="none" className="overflow-hidden">
         <form onSubmit={handleManualAccess}>
-          <div className="flex items-start gap-3 border-b border-[#E2E5EB] px-5 py-4 dark:border-slate-800">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] text-[#2563EB] dark:border-slate-700 dark:bg-[#0D1321] dark:text-blue-400">
+          <div className="flex items-start gap-3 border-b border-[#EAECF0] px-5 py-4 dark:border-slate-800">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] text-[#16A36A] dark:border-slate-700 dark:bg-[#0E131D] dark:text-emerald-400">
               <UserPlus className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
             </div>
             <div className="space-y-0.5">
-              <h3 className="font-display text-sm font-bold text-[#090D16] dark:text-white">
+              <h3 className="font-display text-sm font-semibold text-[#101828] dark:text-white">
                 Liberar acesso manualmente por e-mail Google
               </h3>
-              <p className="text-xs text-[#64748B] dark:text-slate-400">
+              <p className="text-xs text-[#667085] dark:text-slate-400">
                 Se quiser autorizar alguém antes mesmo de enviar o formulário, informe o e-mail Google da pessoa e confirme abaixo.
               </p>
             </div>
           </div>
 
-          <div className="bg-[#F8F9FB] p-5 space-y-4 dark:bg-[#0D1321]">
+          <div className="bg-[#F9FAFB] p-5 space-y-4 dark:bg-[#0E131D]">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               <Input
                 id="manual-email"
@@ -496,31 +497,31 @@ export function AdminApprovalsTab({
       {/* Unrequested Google accounts that tried to sign in */}
       {googleAccounts.length > 0 && (
         <Card padding="none" className="overflow-hidden border-amber-300 dark:border-amber-700/60">
-          <div className="border-b border-[#E2E5EB] bg-white px-5 py-4 space-y-0.5 dark:border-slate-800 dark:bg-[#101726]">
+          <div className="border-b border-[#EAECF0] bg-white px-5 py-4 space-y-0.5 dark:border-slate-800 dark:bg-[#111622]">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-display text-sm font-bold text-[#090D16] dark:text-white">
+              <h3 className="font-display text-sm font-semibold text-[#101828] dark:text-white">
                 Contas Google que acessaram sem ficha completa
               </h3>
               <Badge variant="amber">{googleAccounts.length} bloqueadas</Badge>
             </div>
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#667085] dark:text-slate-400">
               Estes usuários entraram com Google e estão bloqueados aguardando confirmação. Você pode confirmar ou recusar direto por aqui.
             </p>
           </div>
 
-          <div className="divide-y divide-[#E2E5EB] bg-[#F8F9FB] dark:divide-slate-800 dark:bg-[#0D1321]">
+          <div className="divide-y divide-[#EAECF0] bg-[#F9FAFB] dark:divide-slate-800 dark:bg-[#0E131D]">
             {googleAccounts.map((acc) => (
               <div
                 key={acc.uid}
                 className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-sm font-semibold text-[#090D16] truncate dark:text-white">
+                  <p className="text-sm font-semibold text-[#101828] truncate dark:text-white">
                     {acc.displayName}
                   </p>
-                  <p className="text-xs text-[#64748B] truncate dark:text-slate-400">
+                  <p className="text-xs text-[#667085] truncate dark:text-slate-400">
                     <span className="font-mono">{acc.email}</span> · Status atual:{' '}
-                    <span className="font-semibold text-[#475569] dark:text-slate-300">
+                    <span className="font-semibold text-[#475467] dark:text-slate-300">
                       {acc.accessStatus}
                     </span>
                   </p>
@@ -575,16 +576,16 @@ export function AdminApprovalsTab({
       {/* Automatic WhatsApp Alert Forwarding Configuration */}
       <Card padding="none" className="overflow-hidden">
         <form onSubmit={handleSaveAlertSettings}>
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E5EB] px-5 py-4 dark:border-slate-800">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#EAECF0] px-5 py-4 dark:border-slate-800">
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] text-[#16A34A] dark:border-slate-700 dark:bg-[#0D1321] dark:text-emerald-400">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] text-[#16A36A] dark:border-slate-700 dark:bg-[#0E131D] dark:text-emerald-400">
                 <BellRing className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <h3 className="font-display text-sm font-bold text-[#090D16] dark:text-white">
+                <h3 className="font-display text-sm font-semibold text-[#101828] dark:text-white">
                   Receber novos cadastros direto no seu WhatsApp (para você mesmo)
                 </h3>
-                <p className="text-xs text-[#475569] dark:text-slate-400 max-w-2xl">
+                <p className="text-xs text-[#475467] dark:text-slate-400 max-w-2xl">
                   Seu próprio número conectado pode enviar na hora para você mesmo (na conversa &quot;Você&quot; do WhatsApp) todos os dados de quem pedir cadastro, incluindo link direto para conversar.
                 </p>
               </div>
@@ -605,14 +606,14 @@ export function AdminApprovalsTab({
                   size="sm"
                   onClick={onGoToConnections}
                 >
-                  <QrCode className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
+                  <QrCode className="h-4 w-4 text-[#16A36A]" aria-hidden="true" />
                   <span>Conectar meu WhatsApp (QR Code)</span>
                 </Button>
               )
             )}
           </div>
 
-          <div className="bg-[#F8F9FB] p-5 space-y-4 dark:bg-[#0D1321]">
+          <div className="bg-[#F9FAFB] p-5 space-y-4 dark:bg-[#0E131D]">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
               <div className="lg:col-span-4">
                 <Select
@@ -640,34 +641,22 @@ export function AdminApprovalsTab({
               </div>
 
               <div className="lg:col-span-4 space-y-1.5">
-                <span className="block text-xs font-medium text-[#475569] dark:text-slate-300">
+                <span className="block text-xs font-medium text-[#344054] dark:text-slate-300">
                   Quem recebe no WhatsApp
                 </span>
-                <div className="grid grid-cols-2 gap-1 rounded-[8px] border border-[#E2E5EB] bg-white p-1 dark:border-slate-700 dark:bg-[#101726]">
-                  <button
-                    type="button"
-                    onClick={() => setTargetMode('self')}
-                    className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-[6px] px-2.5 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                      targetMode === 'self'
-                        ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                        : 'text-[#475569] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Para mim mesmo</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTargetMode('custom')}
-                    className={`inline-flex h-8 items-center justify-center rounded-[6px] px-2.5 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                      targetMode === 'custom'
-                        ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                        : 'text-[#475569] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                    }`}
-                  >
-                    Outro número
-                  </button>
-                </div>
+                <Tabs
+                  variant="segmented"
+                  value={targetMode}
+                  onChange={(v) => setTargetMode(v as 'self' | 'custom')}
+                  items={[
+                    {
+                      id: 'self',
+                      label: 'Para mim mesmo',
+                      icon: <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />,
+                    },
+                    { id: 'custom', label: 'Outro número' },
+                  ]}
+                />
               </div>
 
               {targetMode === 'custom' ? (
@@ -682,8 +671,8 @@ export function AdminApprovalsTab({
                   />
                 </div>
               ) : (
-                <div className="lg:col-span-4 rounded-[8px] border border-[#E2E5EB] bg-white px-3 py-2 text-xs text-[#475569] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300">
-                  <span className="font-semibold text-[#090D16] dark:text-white">
+                <div className="lg:col-span-4 rounded-[8px] border border-[#EAECF0] bg-white px-3 py-2 text-xs text-[#475467] dark:border-slate-700 dark:bg-[#111622] dark:text-slate-300">
+                  <span className="font-semibold text-[#101828] dark:text-white">
                     Modo próprio número ativo:
                   </span>{' '}
                   envia direto para a sua própria conversa &quot;Você&quot; no WhatsApp conectado.
@@ -702,7 +691,7 @@ export function AdminApprovalsTab({
                 onClick={handleTestWhatsAppAlert}
                 disabled={testingAlert || alertInstanceId === 'off'}
               >
-                <Send className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
+                <Send className="h-4 w-4 text-[#16A36A]" aria-hidden="true" />
                 <span>
                   {testingAlert ? 'Enviando teste...' : 'Enviar teste para meu WhatsApp'}
                 </span>
@@ -718,39 +707,21 @@ export function AdminApprovalsTab({
 
       {/* Filter & Search Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 border-b border-[#E2E5EB] dark:border-slate-800">
-          {(
-            [
-              ['todos', 'Todos', counts.total],
-              ['pending', 'Pendentes', counts.pending],
-              ['approved', 'Confirmados', counts.approved],
-              ['rejected', 'Recusados', counts.rejected],
-            ] as const
-          ).map(([key, label, count]) => {
-            const active = statusFilter === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStatusFilter(key)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'border-[#16A34A] text-[#090D16] font-semibold dark:text-white'
-                    : 'border-transparent text-[#64748B] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                <span>{label}</span>
-                <span className="font-mono text-xs text-[#64748B] tabular-nums dark:text-slate-400">
-                  ({count})
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <Tabs
+          variant="underline"
+          value={statusFilter}
+          onChange={(v) => setStatusFilter(v as StatusFilter)}
+          items={[
+            { id: 'todos', label: 'Todos', count: counts.total },
+            { id: 'pending', label: 'Pendentes', count: counts.pending },
+            { id: 'approved', label: 'Confirmados', count: counts.approved },
+            { id: 'rejected', label: 'Recusados', count: counts.rejected },
+          ]}
+        />
 
         <div className="relative w-full sm:w-72">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#98A2B3]"
             aria-hidden="true"
           />
           <Input
@@ -780,7 +751,7 @@ export function AdminApprovalsTab({
             description="Novas solicitações enviadas pela página inicial aparecerão aqui para você confirmar."
           />
         ) : (
-          <div className="divide-y divide-[#E2E5EB] dark:divide-slate-800">
+          <div className="divide-y divide-[#EAECF0] dark:divide-slate-800">
             {filtered.map((reg) => {
               const selectedPlan = planChoices[reg.id] || reg.requestedPlan || 'pro';
               const createdMs = toTimestampMs(reg.createdAt);
@@ -796,14 +767,14 @@ export function AdminApprovalsTab({
               return (
                 <div
                   key={reg.id}
-                  className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F8F9FB] transition-colors duration-150 dark:hover:bg-[#0D1321]/70"
+                  className="px-5 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-[#F9FAFB] transition-colors duration-150 dark:hover:bg-[#0E131D]/70"
                 >
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-sm font-bold text-[#090D16] dark:text-white">
+                      <span className="text-sm font-bold text-[#101828] dark:text-white">
                         {reg.fullName}
                       </span>
-                      <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                      <span className="text-xs font-medium text-[#475467] dark:text-slate-300">
                         · {reg.companyName}
                       </span>
                       <Badge
@@ -832,8 +803,8 @@ export function AdminApprovalsTab({
                       </Badge>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B] dark:text-slate-400">
-                      <span className="font-mono text-[#090D16] dark:text-slate-200">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#667085] dark:text-slate-400">
+                      <span className="font-mono text-[#101828] dark:text-slate-200">
                         {reg.email}
                       </span>
                       {reg.whatsapp && reg.whatsapp !== 'Não informado' && (
@@ -843,7 +814,7 @@ export function AdminApprovalsTab({
                             href={formatWaHref(reg.whatsapp)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-[#16A34A] hover:underline dark:text-emerald-400"
+                            className="inline-flex items-center gap-1 font-mono text-[#16A36A] hover:underline dark:text-emerald-400"
                           >
                             <span>{reg.whatsapp}</span>
                             <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -871,7 +842,7 @@ export function AdminApprovalsTab({
                     </div>
 
                     {reg.notes && (
-                      <p className="text-xs text-[#475569] bg-[#F8F9FB] border border-[#E2E5EB] rounded-[8px] px-3 py-2 max-w-2xl dark:bg-[#0D1321] dark:border-slate-800 dark:text-slate-300">
+                      <p className="text-xs text-[#475467] bg-[#F9FAFB] border border-[#EAECF0] rounded-[8px] px-3 py-2 max-w-2xl dark:bg-[#0E131D] dark:border-slate-800 dark:text-slate-300">
                         {reg.notes}
                       </p>
                     )}

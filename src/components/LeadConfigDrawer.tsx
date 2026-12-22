@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient';
 import { formatPhoneDisplay } from '../lib/spintax';
-import { Alert, Button, EmptyState, Input, Textarea } from './ui';
+import { Alert, Button, EmptyState, Input, Tabs, Textarea } from './ui';
 import {
   toTimestampMs,
   type ClosingStrategyConfig,
@@ -180,7 +180,7 @@ export function LeadConfigDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
       <div
-        className="fixed inset-0 bg-[#090D16]/40 backdrop-blur-[2px]"
+        className="fixed inset-0 bg-[#101828]/40 backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -188,19 +188,19 @@ export function LeadConfigDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={`Configurações do Lead ${companyName || leadName}`}
-        className="relative z-10 w-full max-w-2xl h-[100dvh] bg-[#F3F4F6] dark:bg-[#0A0F1A] border-l border-[#E2E5EB] dark:border-slate-800 flex flex-col shadow-2xl"
+        className="relative z-10 w-full max-w-2xl h-[100dvh] bg-[#F8FAFC] dark:bg-[#0B0F17] border-l border-[#EAECF0] dark:border-slate-800 flex flex-col shadow-2xl"
       >
         {/* Header */}
-        <div className="border-b border-[#E2E5EB] dark:border-slate-800 bg-white dark:bg-[#101726] px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 shrink-0">
+        <div className="border-b border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-[#111622] px-4 sm:px-6 py-3.5 sm:py-4 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] text-[#16A34A] dark:border-slate-700 dark:bg-[#0D1321] dark:text-emerald-400 shrink-0">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] text-[#16A36A] dark:border-slate-700 dark:bg-[#0E131D] dark:text-emerald-400 shrink-0">
               <Sliders className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-display text-sm sm:text-base font-bold text-[#090D16] dark:text-white truncate">
+              <h3 className="font-display text-sm sm:text-base font-semibold text-[#101828] dark:text-white truncate">
                 Configurações do Lead — {companyName || leadName}
               </h3>
-              <p className="text-xs text-[#64748B] dark:text-slate-400 font-mono truncate">
+              <p className="text-xs text-[#667085] dark:text-slate-400 font-mono truncate">
                 {leadName} · {formatPhoneDisplay(phone)}
               </p>
             </div>
@@ -210,39 +210,32 @@ export function LeadConfigDrawer({
             type="button"
             onClick={onClose}
             aria-label="Fechar configurações"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#64748B] hover:bg-[#F3F4F6] hover:text-[#090D16] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer transition-colors"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#667085] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Subtabs */}
-        <div className="border-b border-[#E2E5EB] dark:border-slate-800 bg-white dark:bg-[#101726] px-4 sm:px-6 flex items-center gap-2 overflow-x-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('budget')}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap -mb-px ${
-              activeSubTab === 'budget'
-                ? 'border-[#16A34A] text-[#090D16] dark:text-white'
-                : 'border-transparent text-[#64748B] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            <DollarSign className="h-4 w-4" aria-hidden="true" />
-            <span>Orçamento e Fechamento</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('history')}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap -mb-px tabular-nums ${
-              activeSubTab === 'history'
-                ? 'border-[#16A34A] text-[#090D16] dark:text-white'
-                : 'border-transparent text-[#64748B] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-            }`}
-          >
-            <History className="h-4 w-4" aria-hidden="true" />
-            <span>Histórico de Decisões ({decisionLogs.length})</span>
-          </button>
+        <div className="bg-white dark:bg-[#111622] px-4 sm:px-6 shrink-0">
+          <Tabs
+            variant="underline"
+            value={activeSubTab}
+            onChange={(v) => setActiveSubTab(v as 'budget' | 'history')}
+            items={[
+              {
+                id: 'budget',
+                label: 'Orçamento e Fechamento',
+                icon: <DollarSign className="h-4 w-4" aria-hidden="true" />,
+              },
+              {
+                id: 'history',
+                label: 'Histórico de Decisões',
+                count: decisionLogs.length,
+                icon: <History className="h-4 w-4" aria-hidden="true" />,
+              },
+            ]}
+          />
         </div>
 
         {/* Body */}
@@ -259,18 +252,18 @@ export function LeadConfigDrawer({
           )}
 
           {loading ? (
-            <p className="text-xs text-[#64748B] dark:text-slate-400 py-8 text-center">
+            <p className="text-xs text-[#667085] dark:text-slate-400 py-8 text-center">
               Carregando configurações comerciais do lead...
             </p>
           ) : activeSubTab === 'budget' ? (
             <form onSubmit={handleSave} className="space-y-6">
               {/* 1. Orçamento do Lead */}
-              <div className="rounded-[12px] border border-[#E2E5EB] dark:border-slate-800 bg-white dark:bg-[#101726] p-5 space-y-4">
+              <div className="rounded-[12px] border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-[#111622] p-5 space-y-4">
                 <div>
-                  <h4 className="font-display text-sm font-bold text-[#090D16] dark:text-white">
+                  <h4 className="font-display text-sm font-semibold text-[#101828] dark:text-white">
                     1. Orçamento do Lead (Limites Individuais)
                   </h4>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-[#667085] dark:text-slate-400 mt-0.5">
                     O agente sempre consulta estas configurações antes de informar valores ou condições e nunca ultrapassa estes limites.
                   </p>
                 </div>
@@ -341,30 +334,30 @@ export function LeadConfigDrawer({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <label className="flex items-start gap-2.5 rounded-[10px] border border-[#E2E5EB] dark:border-slate-800 bg-[#F8F9FB] dark:bg-[#0D1321] p-3 cursor-pointer">
+                  <label className="flex items-start gap-2.5 rounded-[10px] border border-[#EAECF0] dark:border-slate-800 bg-[#F9FAFB] dark:bg-[#0E131D] p-3 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={allowNegotiation}
                       onChange={(e) => setAllowNegotiation(e.target.checked)}
-                      className="mt-0.5 accent-[#16A34A]"
+                      className="mt-0.5 accent-[#16A36A]"
                     />
-                    <span className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
-                      <strong className="block text-[#090D16] dark:text-white">
+                    <span className="text-xs text-[#475467] dark:text-slate-300 leading-relaxed">
+                      <strong className="block text-[#101828] dark:text-white">
                         Permitir negociação pelo agente
                       </strong>
                       Permite ajustar proposta dentro do orçamento mínimo/máximo configurado.
                     </span>
                   </label>
 
-                  <label className="flex items-start gap-2.5 rounded-[10px] border border-[#E2E5EB] dark:border-slate-800 bg-[#F8F9FB] dark:bg-[#0D1321] p-3 cursor-pointer">
+                  <label className="flex items-start gap-2.5 rounded-[10px] border border-[#EAECF0] dark:border-slate-800 bg-[#F9FAFB] dark:bg-[#0E131D] p-3 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={requireHumanApprovalForDiscount}
                       onChange={(e) => setRequireHumanApprovalForDiscount(e.target.checked)}
-                      className="mt-0.5 accent-[#16A34A]"
+                      className="mt-0.5 accent-[#16A36A]"
                     />
-                    <span className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
-                      <strong className="block text-[#090D16] dark:text-white">
+                    <span className="text-xs text-[#475467] dark:text-slate-300 leading-relaxed">
+                      <strong className="block text-[#101828] dark:text-white">
                         Exigir aprovação humana p/ desconto
                       </strong>
                       Sempre gera aviso antes de conceder qualquer desconto ao lead.
@@ -382,12 +375,12 @@ export function LeadConfigDrawer({
               </div>
 
               {/* 2. Estratégia de Fechamento */}
-              <div className="rounded-[12px] border border-[#E2E5EB] dark:border-slate-800 bg-white dark:bg-[#101726] p-5 space-y-4">
+              <div className="rounded-[12px] border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-[#111622] p-5 space-y-4">
                 <div>
-                  <h4 className="font-display text-sm font-bold text-[#090D16] dark:text-white">
+                  <h4 className="font-display text-sm font-semibold text-[#101828] dark:text-white">
                     2. Estratégia de Fechamento & Situações (A–G)
                   </h4>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-[#667085] dark:text-slate-400 mt-0.5">
                     Defina como o agente deve conduzir preços, descontos e momentos de decisão comercial.
                   </p>
                 </div>
@@ -396,8 +389,8 @@ export function LeadConfigDrawer({
                   <label
                     className={`rounded-[10px] border p-3.5 cursor-pointer space-y-1 transition-colors ${
                       closingStrategy.priceDisclosureMode === 'alert_before_price'
-                        ? 'border-[#16A34A] bg-[#DCFCE7]/50 dark:border-emerald-600 dark:bg-emerald-950/30'
-                        : 'border-[#E2E5EB] bg-[#F8F9FB] dark:border-slate-800 dark:bg-[#0D1321]'
+                        ? 'border-[#16A36A] bg-[#ECFDF5]/60 dark:border-emerald-600 dark:bg-emerald-950/30'
+                        : 'border-[#EAECF0] bg-[#F9FAFB] dark:border-slate-800 dark:bg-[#0E131D]'
                     }`}
                   >
                     <div className="flex items-center gap-2">
@@ -411,13 +404,13 @@ export function LeadConfigDrawer({
                             priceDisclosureMode: 'alert_before_price',
                           }))
                         }
-                        className="accent-[#16A34A]"
+                        className="accent-[#16A36A]"
                       />
-                      <span className="text-xs font-bold text-[#090D16] dark:text-white">
+                      <span className="text-xs font-bold text-[#101828] dark:text-white">
                         Avisar antes de informar preço
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#475569] dark:text-slate-400 pl-5">
+                    <p className="text-[11px] text-[#475467] dark:text-slate-400 pl-5">
                       Padrão seguro: a IA nunca cita preço e gera aviso para você autorizar ou assumir.
                     </p>
                   </label>
@@ -425,8 +418,8 @@ export function LeadConfigDrawer({
                   <label
                     className={`rounded-[10px] border p-3.5 cursor-pointer space-y-1 transition-colors ${
                       closingStrategy.priceDisclosureMode === 'present_configured_price'
-                        ? 'border-[#16A34A] bg-[#DCFCE7]/50 dark:border-emerald-600 dark:bg-emerald-950/30'
-                        : 'border-[#E2E5EB] bg-[#F8F9FB] dark:border-slate-800 dark:bg-[#0D1321]'
+                        ? 'border-[#16A36A] bg-[#ECFDF5]/60 dark:border-emerald-600 dark:bg-emerald-950/30'
+                        : 'border-[#EAECF0] bg-[#F9FAFB] dark:border-slate-800 dark:bg-[#0E131D]'
                     }`}
                   >
                     <div className="flex items-center gap-2">
@@ -440,13 +433,13 @@ export function LeadConfigDrawer({
                             priceDisclosureMode: 'present_configured_price',
                           }))
                         }
-                        className="accent-[#16A34A]"
+                        className="accent-[#16A36A]"
                       />
-                      <span className="text-xs font-bold text-[#090D16] dark:text-white">
+                      <span className="text-xs font-bold text-[#101828] dark:text-white">
                         Apresentar preço configurado
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#475569] dark:text-slate-400 pl-5">
+                    <p className="text-[11px] text-[#475467] dark:text-slate-400 pl-5">
                       A IA pode apresentar apenas o valor padrão e condições autorizadas acima.
                     </p>
                   </label>
@@ -520,7 +513,7 @@ export function LeadConfigDrawer({
               </div>
             </form>
           ) : (
-            <div className="rounded-[12px] border border-[#E2E5EB] dark:border-slate-800 bg-white dark:bg-[#101726] overflow-hidden">
+            <div className="rounded-[12px] border border-[#EAECF0] dark:border-slate-800 bg-white dark:bg-[#111622] overflow-hidden">
               {decisionLogs.length === 0 ? (
                 <EmptyState
                   icon={<Clock className="h-6 w-6 stroke-[1.75]" aria-hidden="true" />}
@@ -528,24 +521,24 @@ export function LeadConfigDrawer({
                   description="Avisos, autorizações, pausas, assunções humanas e atualizações de orçamento deste lead aparecerão aqui em ordem cronológica."
                 />
               ) : (
-                <div className="divide-y divide-[#E2E5EB] dark:divide-slate-800">
+                <div className="divide-y divide-[#EAECF0] dark:divide-slate-800">
                   {decisionLogs.map((log) => (
                     <div key={log.id} className="p-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#090D16] dark:text-white">
+                        <span className="text-xs font-bold text-[#101828] dark:text-white">
                           {log.title}
                         </span>
-                        <span className="font-mono text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums shrink-0">
+                        <span className="font-mono text-[11px] text-[#667085] dark:text-slate-400 tabular-nums shrink-0">
                           {formatDateTime(log.createdAt)}
                         </span>
                       </div>
                       {log.description && (
-                        <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
+                        <p className="text-xs text-[#475467] dark:text-slate-300 leading-relaxed">
                           {log.description}
                         </p>
                       )}
-                      <p className="text-[11px] text-[#64748B] dark:text-slate-400">
-                        Responsável: <strong className="text-[#090D16] dark:text-slate-200">{log.actorName || 'Sistema'}</strong> · Evento:{' '}
+                      <p className="text-[11px] text-[#667085] dark:text-slate-400">
+                        Responsável: <strong className="text-[#101828] dark:text-slate-200">{log.actorName || 'Sistema'}</strong> · Evento:{' '}
                         <span className="font-mono">{log.eventType}</span>
                       </p>
                     </div>

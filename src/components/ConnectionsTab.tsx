@@ -18,7 +18,7 @@ import type { EngineType, WhatsAppInstance } from '../types';
 import { ENGINE_LABELS, STATUS_LABELS } from '../types';
 import { formatPhoneDisplay } from '../lib/spintax';
 import { copyTextToClipboard } from '../lib/clipboard';
-import { Alert, Badge, Button, Card, EmptyState, Input, PageHeader, Select } from './ui';
+import { Alert, Badge, Button, Card, EmptyState, Input, PageHeader, Select, Tabs } from './ui';
 
 export interface LiveSessionVisual {
   status: WhatsAppInstance['status'];
@@ -38,7 +38,7 @@ interface ConnectionsTabProps {
     gatewayUrl: string;
     gatewayApiKey: string;
     gatewayInstanceName: string;
-    dailyLimit: number;
+    dailyLimit?: number;
   }) => Promise<string>;
   onDeleteInstance: (instance: WhatsAppInstance) => Promise<void>;
   onConnectInstance: (instance: WhatsAppInstance, pairingPhone?: string) => Promise<void>;
@@ -70,13 +70,13 @@ export function ConnectionsTab({
   const [gatewayUrl, setGatewayUrl] = useState('');
   const [gatewayApiKey, setGatewayApiKey] = useState('');
   const [gatewayInstanceName, setGatewayInstanceName] = useState('');
-  const [dailyLimit, setDailyLimit] = useState(120);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
   // Pairing mode state
   const [authMethod, setAuthMethod] = useState<'qr' | 'pairing'>('qr');
   const [pairingPhone, setPairingPhone] = useState('');
+  const [pairingError, setPairingError] = useState('');
   const [connectingAction, setConnectingAction] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [showWebhookBox, setShowWebhookBox] = useState(false);
@@ -130,7 +130,7 @@ export function ConnectionsTab({
         gatewayUrl: gatewayUrl.trim(),
         gatewayApiKey: gatewayApiKey.trim(),
         gatewayInstanceName: gatewayInstanceName.trim(),
-        dailyLimit: Number(dailyLimit) || 120,
+        dailyLimit: 0,
       });
       setSelectedId(newId);
       setShowCreateForm(false);
@@ -147,8 +147,13 @@ export function ConnectionsTab({
 
   async function handleTriggerConnect() {
     if (!selected) return;
-    if (authMethod === 'pairing' && pairingPhone.replace(/\D/g, '').length < 10) {
-      return;
+    setPairingError('');
+    if (authMethod === 'pairing') {
+      const digits = pairingPhone.replace(/\D/g, '');
+      if (digits.length < 10 || digits.length > 15) {
+        setPairingError('Informe DDI + DDD + número válido (ex: 5511999999999).');
+        return;
+      }
     }
     setConnectingAction(true);
     try {
@@ -200,44 +205,50 @@ export function ConnectionsTab({
       <PageHeader
         icon={<QrCode className="h-[18px] w-[18px] stroke-[1.75]" />}
         iconTone="green"
-        title="1. Conectar WhatsApp"
+        breadcrumbs={[{ label: 'Configuração' }, { label: 'Conexões WhatsApp' }]}
+        title="Conexões WhatsApp"
         subtitle="Gerencie chips conectados, gere QR Code ou código de 8 dígitos e valide o envio real."
+        status={
+          <Badge variant={connectedCount > 0 ? 'green' : 'amber'}>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connectedCount > 0 ? 'bg-[#16A36A]' : 'bg-[#D97706]'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="tabular-nums">
+              {connectedCount}/{instances.length} online
+            </span>
+          </Badge>
+        }
         actions={
-          <div className="flex items-center gap-2.5">
-            <Badge variant={connectedCount > 0 ? 'green' : 'amber'}>
-              <Radio className="h-3 w-3" aria-hidden="true" />
-              <span className="tabular-nums">
-                {connectedCount}/{instances.length} online
-              </span>
-            </Badge>
-            <Button
-              variant={showCreateForm ? 'secondary' : 'primary'}
-              onClick={() => setShowCreateForm((v) => !v)}
-            >
-              <Plus className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
-              <span>{showCreateForm ? 'Fechar formulário' : 'Adicionar WhatsApp'}</span>
-            </Button>
-          </div>
+          <Button
+            variant={showCreateForm ? 'secondary' : 'primary'}
+            onClick={() => setShowCreateForm((v) => !v)}
+          >
+            <Plus className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
+            <span>{showCreateForm ? 'Fechar formulário' : 'Adicionar WhatsApp'}</span>
+          </Button>
         }
       />
 
       {showCreateForm && (
         <Card padding="none" className="overflow-hidden">
           <form onSubmit={handleCreateSubmit}>
-            <div className="flex items-center justify-between border-b border-[#E2E5EB] bg-[#F8F9FB] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0D1321]">
+            <div className="flex items-center justify-between border-b border-[#EAECF0] bg-[#F9FAFB] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0E131D]">
               <div>
-                <h3 className="text-sm font-bold text-[#090D16] dark:text-white">
+                <h3 className="text-sm font-semibold text-[#101828] dark:text-white">
                   Cadastrar novo número de WhatsApp
                 </h3>
-                <p className="text-xs text-[#64748B] dark:text-slate-400">
-                  Escolha o motor de pareamento e a cota diária de proteção do chip.
+                <p className="text-xs text-[#667085] dark:text-slate-400">
+                  Escolha o motor de pareamento. Envios contínuos sem limite diário artificial.
                 </p>
               </div>
               <Badge variant="green">Pronto em segundos</Badge>
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Input
                   id="inst-name"
                   label="Apelido para identificar o chip"
@@ -259,21 +270,10 @@ export function ConnectionsTab({
                   <option value="wppconnect">Servidor externo — WPPConnect</option>
                   <option value="z_api">Gateway externo — Z-API</option>
                 </Select>
-
-                <Input
-                  id="inst-limit"
-                  label="Limite diário anti-ban (envios)"
-                  type="number"
-                  min={10}
-                  max={2000}
-                  value={dailyLimit}
-                  onChange={(e) => setDailyLimit(Number(e.target.value))}
-                  className="tabular-nums"
-                />
               </div>
 
               {engine !== 'baileys_native' && (
-                <div className="grid grid-cols-1 gap-4 border-t border-[#E2E5EB] pt-4 md:grid-cols-3 dark:border-slate-800">
+                <div className="grid grid-cols-1 gap-4 border-t border-[#EAECF0] pt-4 md:grid-cols-3 dark:border-slate-800">
                   <Input
                     id="gw-url"
                     label="URL Base do Servidor"
@@ -310,7 +310,7 @@ export function ConnectionsTab({
 
               {createError && <Alert variant="error">{createError}</Alert>}
 
-              <div className="flex items-center justify-end gap-2.5 border-t border-[#E2E5EB] pt-4 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2.5 border-t border-[#EAECF0] pt-4 dark:border-slate-800">
                 <Button variant="secondary" size="sm" onClick={() => setShowCreateForm(false)}>
                   Cancelar
                 </Button>
@@ -341,16 +341,16 @@ export function ConnectionsTab({
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           {/* Left Rail: Instance Selector */}
           <Card padding="none" className="overflow-hidden lg:col-span-4">
-            <div className="flex items-center justify-between border-b border-[#E2E5EB] bg-[#F8F9FB] px-4 py-3 dark:border-slate-800 dark:bg-[#0D1321]">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B] dark:text-slate-400">
+            <div className="flex items-center justify-between border-b border-[#EAECF0] bg-[#F9FAFB] px-4 py-3 dark:border-slate-800 dark:bg-[#0E131D]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#667085] dark:text-slate-400">
                 Chips Cadastrados ({instances.length})
               </span>
-              <span className="font-mono text-[11px] text-[#64748B] tabular-nums dark:text-slate-400">
+              <span className="font-mono text-[11px] text-[#667085] tabular-nums dark:text-slate-400">
                 {connectedCount} ativos
               </span>
             </div>
 
-            <div className="divide-y divide-[#E2E5EB] dark:divide-slate-800">
+            <div className="divide-y divide-[#EAECF0] dark:divide-slate-800">
               {instances.map((inst) => {
                 const itemLive = liveSessions[inst.id];
                 const itemStatus = itemLive?.status || inst.status;
@@ -362,10 +362,10 @@ export function ConnectionsTab({
                     key={inst.id}
                     type="button"
                     onClick={() => setSelectedId(inst.id)}
-                    className={`flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors ${
+                    className={`flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors border-l-2 ${
                       isSelected
-                        ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                        : 'hover:bg-[#F8F9FB] dark:hover:bg-slate-800/40'
+                        ? 'border-l-[#16A36A] bg-[#ECFDF5]/70 text-[#101828] dark:border-l-emerald-400 dark:bg-[#16A36A]/10 dark:text-white'
+                        : 'border-l-transparent hover:bg-[#F9FAFB] dark:hover:bg-slate-800/40'
                     }`}
                   >
                     <div className="min-w-0 space-y-0.5">
@@ -380,32 +380,14 @@ export function ConnectionsTab({
                           }`}
                           aria-hidden="true"
                         />
-                        <p
-                          className={`truncate text-sm font-semibold ${
-                            isSelected
-                              ? 'text-white dark:text-[#090D16]'
-                              : 'text-[#090D16] dark:text-white'
-                          }`}
-                        >
+                        <p className="truncate text-sm font-semibold text-[#101828] dark:text-white">
                           {inst.name}
                         </p>
                       </div>
-                      <p
-                        className={`truncate pl-4 text-xs ${
-                          isSelected
-                            ? 'text-slate-300 dark:text-slate-600'
-                            : 'text-[#64748B] dark:text-slate-400'
-                        }`}
-                      >
+                      <p className="truncate pl-4 text-xs text-[#667085] dark:text-slate-400">
                         {ENGINE_LABELS[inst.engine]}
                       </p>
-                      <p
-                        className={`pl-4 font-mono text-[11px] tabular-nums ${
-                          isSelected
-                            ? 'text-slate-300 dark:text-slate-700'
-                            : 'text-[#475569] dark:text-slate-400'
-                        }`}
-                      >
+                      <p className="pl-4 font-mono text-[11px] tabular-nums text-[#475467] dark:text-slate-400">
                         {phoneDisplay ? formatPhoneDisplay(phoneDisplay) : 'Aguardando pareamento'}
                       </p>
                     </div>
@@ -422,14 +404,8 @@ export function ConnectionsTab({
                       >
                         {STATUS_LABELS[itemStatus]}
                       </Badge>
-                      <p
-                        className={`font-mono text-[11px] tabular-nums ${
-                          isSelected
-                            ? 'text-slate-400 dark:text-slate-600'
-                            : 'text-[#64748B] dark:text-slate-500'
-                        }`}
-                      >
-                        {inst.sentToday}/{inst.dailyLimit} hoje
+                      <p className="text-[11px] tabular-nums text-[#667085] dark:text-slate-400">
+                        {inst.sentToday} enviados hoje
                       </p>
                     </div>
                   </button>
@@ -443,10 +419,10 @@ export function ConnectionsTab({
             <div className="lg:col-span-8">
               <Card padding="none" className="overflow-hidden">
                 {/* Workbench Top Header */}
-                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E5EB] bg-[#F8F9FB] px-5 py-4 dark:border-slate-800 dark:bg-[#0D1321]">
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#EAECF0] bg-[#F9FAFB] px-5 py-4 dark:border-slate-800 dark:bg-[#0E131D]">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2.5">
-                      <h3 className="text-base font-bold text-[#090D16] dark:text-white">
+                      <h3 className="text-base font-semibold text-[#101828] dark:text-white">
                         {selected.name}
                       </h3>
                       <Badge
@@ -467,12 +443,16 @@ export function ConnectionsTab({
                         )}
                         {STATUS_LABELS[effectiveStatus]}
                       </Badge>
+                      {selected.pausedManually && (
+                        <Badge variant="amber">Pausado</Badge>
+                      )}
                     </div>
-                    <p className="text-xs text-[#64748B] dark:text-slate-400">
-                      {ENGINE_LABELS[selected.engine]} · Uso diário{' '}
-                      <span className="font-mono font-semibold tabular-nums text-[#090D16] dark:text-white">
-                        {selected.sentToday}/{selected.dailyLimit}
-                      </span>
+                    <p className="text-xs text-[#667085] dark:text-slate-400">
+                      {ENGINE_LABELS[selected.engine]} · Enviados hoje:{' '}
+                      <span className="font-semibold tabular-nums text-[#101828] dark:text-white">
+                        {selected.sentToday}
+                      </span>{' '}
+                      · Fila contínua sem limite diário fixo
                     </p>
                   </div>
 
@@ -486,14 +466,18 @@ export function ConnectionsTab({
                       <span>Atualizar</span>
                     </Button>
 
-                    {effectiveStatus === 'connected' && (
+                    {(effectiveStatus === 'connected' ||
+                      effectiveStatus === 'connecting' ||
+                      effectiveStatus === 'qr_ready') && (
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() => onDisconnectInstance(selected)}
                       >
                         <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Desconectar</span>
+                        <span>
+                          {effectiveStatus === 'connected' ? 'Desconectar' : 'Cancelar tentativa'}
+                        </span>
                       </Button>
                     )}
 
@@ -510,6 +494,14 @@ export function ConnectionsTab({
                   </div>
                 </div>
 
+                {selected.restrictionReason && (
+                  <div className="px-5 pt-4">
+                    <Alert variant="warning">
+                      <strong>Restrição do provedor WhatsApp:</strong> {selected.restrictionReason}
+                    </Alert>
+                  </div>
+                )}
+
                 {effectiveError && (
                   <div className="px-5 pt-4">
                     <Alert variant="error">{effectiveError}</Alert>
@@ -519,28 +511,28 @@ export function ConnectionsTab({
                 {effectiveStatus === 'connected' ? (
                   <div>
                     {/* Connected 3-Cell Hairline Telemetry Strip */}
-                    <div className="grid grid-cols-1 divide-y divide-[#E2E5EB] border-b border-[#E2E5EB] sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800">
+                    <div className="grid grid-cols-1 divide-y divide-[#EAECF0] border-b border-[#EAECF0] sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800">
                       <div className="px-5 py-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-slate-400">
                           Número pareado
                         </p>
-                        <p className="mt-1 font-mono text-sm font-bold text-[#090D16] tabular-nums dark:text-white">
+                        <p className="mt-1 font-mono text-sm font-bold text-[#101828] tabular-nums dark:text-white">
                           {effectivePhone ? formatPhoneDisplay(effectivePhone) : 'Conectado'}
                         </p>
                       </div>
                       <div className="px-5 py-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-slate-400">
                           Perfil WhatsApp
                         </p>
-                        <p className="mt-1 text-sm font-bold text-[#090D16] truncate dark:text-white">
+                        <p className="mt-1 text-sm font-bold text-[#101828] truncate dark:text-white">
                           {effectivePushName || 'Conta Ativa'}
                         </p>
                       </div>
                       <div className="px-5 py-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-slate-400">
                           Status de Disparo
                         </p>
-                        <p className="mt-1 text-sm font-bold text-[#16A34A] dark:text-emerald-400">
+                        <p className="mt-1 text-sm font-bold text-[#16A36A] dark:text-emerald-400">
                           Pronto para campanhas e IA
                         </p>
                       </div>
@@ -549,10 +541,10 @@ export function ConnectionsTab({
                     {/* 1-to-1 Test Message Form */}
                     <form onSubmit={handleTestSend} className="p-5 space-y-4">
                       <div className="space-y-0.5">
-                        <h4 className="text-sm font-bold text-[#090D16] dark:text-white">
+                        <h4 className="text-sm font-bold text-[#101828] dark:text-white">
                           Testar envio real (1-para-1)
                         </h4>
-                        <p className="text-xs text-[#64748B] dark:text-slate-400">
+                        <p className="text-xs text-[#667085] dark:text-slate-400">
                           Valide a entrega imediata enviando uma mensagem para o seu próprio número ou contato de teste.
                         </p>
                       </div>
@@ -573,7 +565,7 @@ export function ConnectionsTab({
                         <div className="space-y-1.5 sm:col-span-8">
                           <label
                             htmlFor="test-msg"
-                            className="block text-xs font-semibold text-[#475569] dark:text-slate-300"
+                            className="block text-xs font-medium text-[#344054] dark:text-slate-300"
                           >
                             Mensagem
                           </label>
@@ -603,55 +595,40 @@ export function ConnectionsTab({
                   </div>
                 ) : (
                   /* Disconnected / QR Ready / Pairing Flow */
-                  <div className="grid grid-cols-1 items-stretch divide-y divide-[#E2E5EB] md:grid-cols-12 md:divide-x md:divide-y-0 dark:divide-slate-800">
+                  <div className="grid grid-cols-1 items-stretch divide-y divide-[#EAECF0] md:grid-cols-12 md:divide-x md:divide-y-0 dark:divide-slate-800">
                     <div className="p-5 space-y-5 md:col-span-6">
-                      <div className="inline-flex items-center gap-1 rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] p-1 dark:border-slate-700 dark:bg-[#0D1321]">
-                        <button
-                          type="button"
-                          onClick={() => setAuthMethod('qr')}
-                          className={`cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                            authMethod === 'qr'
-                              ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                              : 'text-[#475569] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                          }`}
-                        >
-                          QR Code
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAuthMethod('pairing')}
-                          className={`cursor-pointer rounded-[6px] px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                            authMethod === 'pairing'
-                              ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                              : 'text-[#475569] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                          }`}
-                        >
-                          Código por Número
-                        </button>
-                      </div>
+                      <Tabs
+                        variant="segmented"
+                        value={authMethod}
+                        onChange={(v) => setAuthMethod(v as 'qr' | 'pairing')}
+                        items={[
+                          { id: 'qr', label: 'QR Code' },
+                          { id: 'pairing', label: 'Código por Número' },
+                        ]}
+                      />
 
                       {authMethod === 'qr' ? (
                         <div className="space-y-4">
-                          <ol className="space-y-2.5 rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-4 text-xs text-[#475569] dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-300">
+                          <ol className="space-y-2.5 rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs text-[#475467] dark:border-slate-800 dark:bg-[#0E131D] dark:text-slate-300">
                             <li className="flex gap-2">
-                              <span className="font-mono font-bold text-[#090D16] dark:text-white">
+                              <span className="font-mono font-bold text-[#101828] dark:text-white">
                                 01
                               </span>
                               <span>
                                 Clique em{' '}
-                                <strong className="text-[#090D16] dark:text-white">
+                                <strong className="text-[#101828] dark:text-white">
                                   Gerar QR Code
                                 </strong>{' '}
                                 abaixo para abrir uma sessão segura.
                               </span>
                             </li>
                             <li className="flex gap-2">
-                              <span className="font-mono font-bold text-[#090D16] dark:text-white">
+                              <span className="font-mono font-bold text-[#101828] dark:text-white">
                                 02
                               </span>
                               <span>
                                 No celular, abra o WhatsApp →{' '}
-                                <strong className="text-[#090D16] dark:text-white">
+                                <strong className="text-[#101828] dark:text-white">
                                   Aparelhos conectados &gt; Conectar aparelho
                                 </strong>{' '}
                                 e aponte a câmera.
@@ -665,15 +642,19 @@ export function ConnectionsTab({
                           >
                             <QrCode className="h-4 w-4" aria-hidden="true" />
                             <span>
-                              {connectingAction ? 'Preparando...' : 'Gerar QR Code'}
+                              {connectingAction
+                                ? 'Preparando...'
+                                : effectiveStatus === 'connecting'
+                                  ? 'Reiniciar QR Code'
+                                  : 'Gerar QR Code'}
                             </span>
                           </Button>
                         </div>
                       ) : (
                         <div className="space-y-3">
-                          <p className="text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                          <p className="text-xs leading-relaxed text-[#475467] dark:text-slate-300">
                             Prefere conectar sem câmera? Informe o número completo com DDI e DDD (ex:{' '}
-                            <span className="font-mono font-semibold text-[#090D16] dark:text-white">
+                            <span className="font-mono font-semibold text-[#101828] dark:text-white">
                               5511999999999
                             </span>
                             ) para receber um código de 8 dígitos.
@@ -683,75 +664,77 @@ export function ConnectionsTab({
                               type="text"
                               placeholder="5511999999999"
                               value={pairingPhone}
-                              onChange={(e) => setPairingPhone(e.target.value)}
+                              onChange={(e) => {
+                                setPairingPhone(e.target.value);
+                                if (pairingError) setPairingError('');
+                              }}
                               className="flex-1 min-w-0 font-mono"
                             />
                             <Button
                               variant="primary"
                               onClick={handleTriggerConnect}
                               className="w-full sm:w-auto"
-                              disabled={
-                                connectingAction || pairingPhone.replace(/\D/g, '').length < 10
-                              }
+                              disabled={connectingAction}
                             >
                               <Smartphone className="h-4 w-4" aria-hidden="true" />
                               <span>{connectingAction ? 'Gerando...' : 'Gerar Código'}</span>
                             </Button>
                           </div>
+                          {pairingError && <Alert variant="error">{pairingError}</Alert>}
                         </div>
                       )}
                     </div>
 
                     {/* High-contrast QR Stage */}
-                    <div className="flex min-h-[280px] flex-col items-center justify-center bg-[#F8F9FB] p-6 md:col-span-6 dark:bg-[#0D1321]">
+                    <div className="flex min-h-[280px] flex-col items-center justify-center bg-[#F9FAFB] p-6 md:col-span-6 dark:bg-[#0E131D]">
                       {live?.pairingCode ? (
                         <div className="space-y-3 text-center">
-                          <p className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                          <p className="text-xs font-medium text-[#475467] dark:text-slate-300">
                             Digite no WhatsApp em &quot;Conectar com número de telefone&quot;
                           </p>
-                          <div className="rounded-[10px] border-2 border-[#16A34A] bg-white px-6 py-4 font-mono text-2xl font-bold tracking-[0.2em] text-[#090D16]">
+                          <div className="rounded-[10px] border-2 border-[#16A36A] bg-white px-6 py-4 font-mono text-2xl font-bold tracking-[0.2em] text-[#101828]">
                             {live.pairingCode}
                           </div>
-                          <p className="text-xs text-[#64748B] dark:text-slate-400">
+                          <p className="text-xs text-[#667085] dark:text-slate-400">
                             Aguardando confirmação do aparelho...
                           </p>
                         </div>
                       ) : live?.qrDataUrl ? (
                         <div className="space-y-3 text-center">
-                          <div className="inline-block rounded-[10px] border border-[#E2E5EB] bg-white p-3">
+                          <div className="inline-block rounded-[10px] border border-[#EAECF0] bg-white p-3">
                             <img
                               src={live.qrDataUrl}
                               alt={`QR Code WhatsApp para ${selected.name}`}
                               className="h-52 w-52 object-contain"
                             />
                           </div>
-                          <p className="text-xs font-semibold text-[#16A34A] dark:text-emerald-400">
+                          <p className="text-xs font-semibold text-[#16A36A] dark:text-emerald-400">
                             QR Code pronto · Escaneie agora pelo WhatsApp
                           </p>
                         </div>
                       ) : effectiveStatus === 'connecting' ? (
                         <div className="space-y-2 text-center">
                           <RefreshCw
-                            className="mx-auto h-7 w-7 animate-spin text-[#16A34A]"
+                            className="mx-auto h-7 w-7 animate-spin text-[#16A36A]"
                             aria-hidden="true"
                           />
-                          <p className="text-sm font-semibold text-[#090D16] dark:text-white">
+                          <p className="text-sm font-semibold text-[#101828] dark:text-white">
                             Preparando seu QR Code...
                           </p>
-                          <p className="text-xs text-[#64748B] dark:text-slate-400">
+                          <p className="text-xs text-[#667085] dark:text-slate-400">
                             Ele aparecerá aqui em poucos segundos.
                           </p>
                         </div>
                       ) : (
                         <div className="space-y-2 text-center">
                           <QrCode
-                            className="mx-auto h-10 w-10 text-[#94A3B8]"
+                            className="mx-auto h-10 w-10 text-[#98A2B3]"
                             aria-hidden="true"
                           />
-                          <p className="text-sm font-semibold text-[#090D16] dark:text-slate-200">
+                          <p className="text-sm font-semibold text-[#101828] dark:text-slate-200">
                             Pronto para gerar QR Code
                           </p>
-                          <p className="text-xs text-[#64748B] dark:text-slate-400">
+                          <p className="text-xs text-[#667085] dark:text-slate-400">
                             Clique em &quot;Gerar QR Code&quot; ao lado para conectar.
                           </p>
                         </div>
@@ -762,13 +745,13 @@ export function ConnectionsTab({
 
                 {/* Webhook Endpoint Bar */}
                 {selected.engine !== 'baileys_native' || showWebhookBox ? (
-                  <div className="border-t border-[#E2E5EB] bg-[#F8F9FB] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0D1321]">
+                  <div className="border-t border-[#EAECF0] bg-[#F9FAFB] px-5 py-3.5 dark:border-slate-800 dark:bg-[#0E131D]">
                     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                       <div className="min-w-0 space-y-0.5">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#667085] dark:text-slate-400">
                           URL de Webhook (Evolution / WPPConnect / Z-API)
                         </p>
-                        <p className="truncate font-mono text-xs text-[#090D16] dark:text-slate-200">
+                        <p className="truncate font-mono text-xs text-[#101828] dark:text-slate-200">
                           {webhookUrl}
                         </p>
                       </div>
@@ -776,7 +759,7 @@ export function ConnectionsTab({
                         <Button variant="secondary" size="sm" onClick={handleCopyWebhook}>
                           {copiedWebhook ? (
                             <>
-                              <Check className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
+                              <Check className="h-3.5 w-3.5 text-[#16A36A]" aria-hidden="true" />
                               <span>Copiado</span>
                             </>
                           ) : (
@@ -799,14 +782,14 @@ export function ConnectionsTab({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between border-t border-[#E2E5EB] bg-[#F8F9FB] px-5 py-3 text-xs dark:border-slate-800 dark:bg-[#0D1321]">
-                    <span className="text-[#64748B] dark:text-slate-400">
+                  <div className="flex items-center justify-between border-t border-[#EAECF0] bg-[#F9FAFB] px-5 py-3 text-xs dark:border-slate-800 dark:bg-[#0E131D]">
+                    <span className="text-[#667085] dark:text-slate-400">
                       Conexão direta via QR Code não exige configuração de Webhook.
                     </span>
                     <button
                       type="button"
                       onClick={() => setShowWebhookBox(true)}
-                      className="cursor-pointer font-semibold text-[#16A34A] hover:underline dark:text-emerald-400"
+                      className="cursor-pointer font-semibold text-[#16A36A] hover:underline dark:text-emerald-400"
                     >
                       Ver Webhook avançado
                     </button>

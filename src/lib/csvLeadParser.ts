@@ -82,18 +82,52 @@ function extractPhoneFromWhatsAppLink(url: string): string {
   return match?.[1] ? normalizePhoneBR(match[1]) : '';
 }
 
-function extractPhoneFromCell(val: string): string {
+function extractPhoneFromCell(val: string, explicitPhoneColumn = false): string {
   const trimmed = val.trim();
   if (!trimmed) return '';
   const lower = trimmed.toLowerCase();
   if (lower.startsWith('http://') || lower.startsWith('https://')) {
     return extractPhoneFromWhatsAppLink(trimmed);
   }
-  // Must look like a phone number, not a pure coordinate like -37.3429189
+  // Reject decimal coordinates, hex IDs, or Unix timestamps (10-13 digits starting with 15..19)
   if (/^-?\d+\.\d+$/.test(trimmed)) return '';
+  if (/^0x[0-9a-f]+/i.test(trimmed)) return '';
+  if (/^\d+$/.test(trimmed)) {
+    if (/^1[5-9]\d{8,11}$/.test(trimmed)) return '';
+    if (
+      !explicitPhoneColumn &&
+      trimmed.length !== 10 &&
+      trimmed.length !== 11 &&
+      !(trimmed.startsWith('55') && (trimmed.length === 12 || trimmed.length === 13))
+    ) {
+      return '';
+    }
+    const normalizedDigits = normalizePhoneBR(trimmed);
+    return normalizedDigits.length >= 10 ? normalizedDigits : '';
+  }
+
+  if (explicitPhoneColumn) {
+    const fullCellNormalized = normalizePhoneBR(trimmed);
+    if (fullCellNormalized.length >= 10) return fullCellNormalized;
+  }
+
+  // Try extracting formatted BR/international phone pattern inside mixed text cells
+  const patternMatch = trimmed.match(
+    /(?:^|[\s:;|,])((?:\+?\s*55[\s.-]*)?(?:\(\s*0?\d{2}\s*\)|0?\d{2}[\s.-]+)(?:\s*9\s*)?\d{4}[\s.-]?\d{4})\b/
+  );
+  if (patternMatch?.[1]) {
+    const normalized = normalizePhoneBR(patternMatch[1]);
+    if (normalized.length >= 12) return normalized;
+  }
+
+  if (!explicitPhoneColumn) {
+    return '';
+  }
+
   const digits = trimmed.replace(/\D/g, '');
   if (digits.length < 10 || digits.length > 14) return '';
-  return normalizePhoneBR(digits);
+  const normalized = normalizePhoneBR(trimmed);
+  return normalized.length >= 10 ? normalized : '';
 }
 
 function isNoiseOrIconCell(val: string): boolean {
@@ -241,7 +275,7 @@ export function parseLeadsCsv(rawText: string): CsvParseSummary {
       }
 
       // 2. Phone number (explicit UsdlK column first, then scan other cells, then WhatsApp URL fallback)
-      let phone = phoneColIdx >= 0 ? extractPhoneFromCell(cols[phoneColIdx] || '') : '';
+      let phone = phoneColIdx >= 0 ? extractPhoneFromCell(cols[phoneColIdx] || '', true) : '';
       if (!phone) {
         for (let i = 0; i < cols.length; i++) {
           const candidate = extractPhoneFromCell(cols[i] || '');
@@ -308,7 +342,7 @@ export function parseLeadsCsv(rawText: string): CsvParseSummary {
     } else {
       // Standard CSV: header-mapped, positional (Nome, WhatsApp, Empresa, Cargo, Maps), or cell-scanned
       const mappedPhone =
-        phoneColIdx >= 0 ? extractPhoneFromCell(cols[phoneColIdx] || '') : '';
+        phoneColIdx >= 0 ? extractPhoneFromCell(cols[phoneColIdx] || '', true) : '';
       const positionalPhone = extractPhoneFromCell(cols[1] || '');
       let phone = mappedPhone || positionalPhone;
       if (!phone) {

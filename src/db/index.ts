@@ -7,7 +7,7 @@ declare global {
 }
 
 const TRANSIENT_SQL_PATTERN =
-  /Connection terminated unexpectedly|Client has encountered a connection error|Cannot use a pool after calling end|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOENT|57P01|57P02|57P03|08006|08003/i;
+  /Connection terminated unexpectedly|Client has encountered a connection error|Cannot use a pool after calling end|timeout exceeded when trying to connect|Query read timeout|connection timeout|socket hang up|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|ENOENT|57P01|57P02|57P03|57P04|40001|08001|08003|08004|08006/i;
 
 export function isTransientSqlError(err: unknown): boolean {
   if (!err) return false;
@@ -70,9 +70,9 @@ export const createPool = () => {
       ? {
           connectionString: databaseUrl,
           ssl: isLocalDbUrl || sslDisabled ? undefined : { rejectUnauthorized: false },
-          max: 6,
-          idleTimeoutMillis: 20000,
-          connectionTimeoutMillis: 15000,
+          max: 12,
+          idleTimeoutMillis: 25000,
+          connectionTimeoutMillis: 25000,
           keepAlive: true,
           keepAliveInitialDelayMillis: 10000,
         }
@@ -81,9 +81,9 @@ export const createPool = () => {
           user: process.env.SQL_USER,
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
-          max: 6,
-          idleTimeoutMillis: 20000,
-          connectionTimeoutMillis: 15000,
+          max: 12,
+          idleTimeoutMillis: 25000,
+          connectionTimeoutMillis: 25000,
           keepAlive: true,
           keepAliveInitialDelayMillis: 10000,
         };

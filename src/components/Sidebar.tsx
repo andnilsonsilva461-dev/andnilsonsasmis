@@ -17,9 +17,16 @@ import {
   PanelLeftOpen,
   Sun,
   Moon,
+  Lock,
+  BarChart3,
+  Settings,
+  Scale,
+  Globe,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { SAAS_PLANS } from '../lib/plans';
+import { SAAS_PLANS, isTabAllowedForPlan } from '../lib/plans';
+import { isLegalProcessExclusiveUser } from '../lib/legalProcess';
+import { isSiteStudioExclusiveUser } from '../lib/siteStudioAccess';
 import type { UserProfile, WorkspaceTab } from '../types';
 
 interface SidebarProps {
@@ -40,7 +47,6 @@ interface SidebarProps {
   handoffAlertsCount?: number;
   pendingRegistrationsCount?: number;
   sentTodayTotal?: number;
-  dailyLimit?: number;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
   mobileOpen: boolean;
@@ -50,7 +56,6 @@ interface SidebarProps {
 interface NavItemDef {
   id: WorkspaceTab;
   label: string;
-  stepPrefix?: string;
   icon: typeof LayoutDashboard;
 }
 
@@ -59,80 +64,37 @@ interface NavSection {
   items: NavItemDef[];
 }
 
-const NAV_SECTIONS: NavSection[] = [
+const BASE_NAV_SECTIONS: NavSection[] = [
   {
     title: 'OPERAÇÃO',
     items: [
-      {
-        id: 'overview',
-        label: 'Visão Geral',
-        icon: LayoutDashboard,
-      },
-      {
-        id: 'inbox',
-        label: 'Conversas (Inbox)',
-        icon: MessageSquare,
-      },
-      {
-        id: 'ai_agents',
-        label: 'Agentes IA & Funil',
-        icon: Sparkles,
-      },
-      {
-        id: 'templates',
-        label: 'Modelos de Envio',
-        icon: FileText,
-      },
+      { id: 'overview', label: 'Visão geral', icon: LayoutDashboard },
+      { id: 'inbox', label: 'Conversas (Inbox)', icon: MessageSquare },
+      { id: 'ai_agents', label: 'Agentes IA', icon: Sparkles },
+      { id: 'templates', label: 'Modelos de envio', icon: FileText },
+      { id: 'leads', label: 'Base de leads', icon: Users },
     ],
   },
   {
-    title: 'FLUXO DE EXECUÇÃO',
+    title: 'EXECUÇÃO',
     items: [
-      {
-        id: 'connections',
-        stepPrefix: '1',
-        label: 'Conectar WhatsApp',
-        icon: QrCode,
-      },
-      {
-        id: 'leads',
-        stepPrefix: '2',
-        label: 'Base de Leads',
-        icon: Users,
-      },
-      {
-        id: 'campaigns',
-        stepPrefix: '3',
-        label: 'Campanhas',
-        icon: Send,
-      },
-      {
-        id: 'automations',
-        stepPrefix: '4',
-        label: 'Automações',
-        icon: Workflow,
-      },
-      {
-        id: 'simulator',
-        stepPrefix: '5',
-        label: 'Teste & Agente IA',
-        icon: Bot,
-      },
+      { id: 'connections', label: 'Conexões WhatsApp', icon: QrCode },
+      { id: 'campaigns', label: 'Campanhas', icon: Send },
+      { id: 'automations', label: 'Automações', icon: Workflow },
+      { id: 'simulator', label: 'Testes e agente IA', icon: Bot },
     ],
   },
 ];
 
-const ACCOUNT_ITEMS: NavItemDef[] = [
-  {
-    id: 'billing',
-    label: 'Plano & Limites',
-    icon: CreditCard,
-  },
+const MANAGEMENT_ITEMS: NavItemDef[] = [
+  { id: 'reports', label: 'Relatórios', icon: BarChart3 },
+  { id: 'billing', label: 'Plano e limites', icon: CreditCard },
+  { id: 'settings', label: 'Configurações', icon: Settings },
 ];
 
 const ADMIN_NAV_ITEM: NavItemDef = {
   id: 'admin',
-  label: 'Painel Admin',
+  label: 'Painel administrativo',
   icon: UserCheck,
 };
 
@@ -153,8 +115,6 @@ export function Sidebar({
   activeAiSessionsCount = 0,
   handoffAlertsCount = 0,
   pendingRegistrationsCount = 0,
-  sentTodayTotal = 0,
-  dailyLimit = 1000,
   theme = 'light',
   onToggleTheme,
   mobileOpen,
@@ -174,43 +134,61 @@ export function Sidebar({
   }, [collapsed]);
 
   const planName = profile ? SAAS_PLANS[profile.plan]?.name || 'Pro' : 'Pro';
-  const accountItems =
-    profile?.role === 'admin' ? [...ACCOUNT_ITEMS, ADMIN_NAV_ITEM] : ACCOUNT_ITEMS;
+  const currentUserEmail = profile?.email || user?.email;
+  const isLegalExclusive = isLegalProcessExclusiveUser(currentUserEmail);
+  const isSiteStudioExclusive = isSiteStudioExclusiveUser(currentUserEmail);
+  const managementItems =
+    profile?.role === 'admin' ? [...MANAGEMENT_ITEMS, ADMIN_NAV_ITEM] : MANAGEMENT_ITEMS;
+
+  const baseSections = BASE_NAV_SECTIONS.map((section) => {
+    if (section.title === 'EXECUÇÃO') {
+      const extraItems: NavItemDef[] = [];
+      if (isSiteStudioExclusive) {
+        extraItems.push({ id: 'site_studio' as WorkspaceTab, label: 'Site com IA', icon: Globe });
+      }
+      if (isLegalExclusive) {
+        extraItems.push({ id: 'legal_process' as WorkspaceTab, label: 'Processos (DataJud)', icon: Scale });
+      }
+      if (extraItems.length > 0) {
+        return {
+          ...section,
+          items: [...section.items, ...extraItems],
+        };
+      }
+    }
+    return section;
+  });
 
   const sections: NavSection[] = [
-    ...NAV_SECTIONS,
+    ...baseSections,
     {
-      title: 'CONTA',
-      items: accountItems,
+      title: 'GESTÃO',
+      items: managementItems,
     },
   ];
-
-  const usagePercent = Math.min(100, Math.round((sentTodayTotal / Math.max(1, dailyLimit)) * 100));
 
   function getMetricText(id: WorkspaceTab): string | null {
     switch (id) {
       case 'connections':
-        return connectedCount > 0 ? `${connectedCount} on` : null;
+        return connectedCount > 0 ? `${connectedCount}` : null;
       case 'leads':
         return leadsCount > 0 ? `${leadsCount}` : null;
       case 'templates':
-        if (pendingNoticesCount > 0) return `${pendingNoticesCount}!`;
-        if (pendingAiTemplatesCount > 0) return `${templatesCount}+${pendingAiTemplatesCount}`;
+        if (pendingNoticesCount > 0) return `${pendingNoticesCount}`;
+        if (pendingAiTemplatesCount > 0) return `${templatesCount + pendingAiTemplatesCount}`;
         return templatesCount > 0 ? `${templatesCount}` : null;
       case 'campaigns':
         return campaignsCount > 0 ? `${campaignsCount}` : null;
       case 'automations':
         return activeAutomationsCount > 0 ? `${activeAutomationsCount}` : null;
       case 'ai_agents':
-        if (handoffAlertsCount > 0) return `${handoffAlertsCount}!`;
+        if (handoffAlertsCount > 0) return `${handoffAlertsCount}`;
         return activeAiSessionsCount > 0 ? `${activeAiSessionsCount}` : null;
       case 'inbox':
-        if (handoffAlertsCount > 0) return `${handoffAlertsCount}!`;
+        if (handoffAlertsCount > 0) return `${handoffAlertsCount}`;
         return inboundCount > 0 ? `${inboundCount}` : null;
       case 'admin':
-        return pendingRegistrationsCount > 0 ? `${pendingRegistrationsCount}!` : null;
-      case 'billing':
-        return planName;
+        return pendingRegistrationsCount > 0 ? `${pendingRegistrationsCount}` : null;
       default:
         return null;
     }
@@ -221,14 +199,14 @@ export function Sidebar({
 
     return (
       <div
-        className={`flex h-full flex-col justify-between border-r border-[#E2E5EB] bg-white transition-[width] duration-200 dark:border-slate-800 dark:bg-[#101726] ${
-          isCompact ? 'w-[70px]' : 'w-[248px]'
+        className={`flex h-full flex-col justify-between border-r border-[#EAECF0] bg-white transition-[width] duration-200 dark:border-slate-800 dark:bg-[#111622] ${
+          isCompact ? 'w-[68px]' : 'w-[248px]'
         }`}
       >
-        {/* Top Brand + Collapse Control */}
         <div className="flex flex-col min-h-0 flex-1">
+          {/* Brand + Collapse Header */}
           <div
-            className={`flex h-14 shrink-0 items-center border-b border-[#E2E5EB] px-3.5 dark:border-slate-800 ${
+            className={`flex h-14 shrink-0 items-center border-b border-[#EAECF0] px-3.5 dark:border-slate-800 ${
               isCompact ? 'justify-center' : 'justify-between'
             }`}
           >
@@ -238,14 +216,14 @@ export function Sidebar({
                   src="/assets/aistudio/outvance_2f0c123e.jpeg"
                   alt="Outvance"
                   referrerPolicy="no-referrer"
-                  className="h-8 w-8 shrink-0 rounded-[8px] border border-[#E2E5EB] object-cover dark:border-slate-700"
+                  className="h-7 w-7 shrink-0 rounded-[7px] border border-[#EAECF0] object-cover dark:border-slate-700"
                 />
                 <div className="min-w-0">
-                  <span className="font-display block truncate text-[15px] font-bold tracking-tight text-[#090D16] dark:text-white">
+                  <span className="font-display block truncate text-[14px] font-semibold tracking-tight text-[#101828] dark:text-white">
                     Outvance
                   </span>
                   {profile?.companyName && (
-                    <span className="block truncate text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+                    <span className="block truncate text-[11px] text-[#667085] dark:text-slate-400">
                       {profile.companyName}
                     </span>
                   )}
@@ -256,13 +234,13 @@ export function Sidebar({
                 type="button"
                 onClick={() => setCollapsed(false)}
                 title="Expandir menu Outvance"
-                className="cursor-pointer rounded-[8px] focus:outline-none"
+                className="cursor-pointer rounded-[7px] focus:outline-none"
               >
                 <img
                   src="/assets/aistudio/outvance_2f0c123e.jpeg"
                   alt="Outvance"
                   referrerPolicy="no-referrer"
-                  className="h-8 w-8 rounded-[8px] border border-[#E2E5EB] object-cover dark:border-slate-700"
+                  className="h-7 w-7 rounded-[7px] border border-[#EAECF0] object-cover dark:border-slate-700"
                 />
               </button>
             )}
@@ -272,7 +250,7 @@ export function Sidebar({
                 type="button"
                 onClick={onCloseMobile}
                 aria-label="Fechar menu"
-                className="cursor-pointer rounded-[8px] p-1.5 text-[#64748B] hover:bg-[#F1F3F5] hover:text-[#090D16] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="cursor-pointer rounded-[7px] p-1.5 text-[#667085] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <X className="h-[18px] w-[18px] stroke-[1.75]" />
               </button>
@@ -283,7 +261,7 @@ export function Sidebar({
                   onClick={() => setCollapsed(true)}
                   title="Recolher barra lateral"
                   aria-label="Recolher barra lateral"
-                  className="hidden lg:inline-flex cursor-pointer rounded-[8px] p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F3F5] hover:text-[#090D16] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                  className="hidden lg:inline-flex cursor-pointer rounded-[7px] p-1.5 text-[#667085] transition-colors hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                 >
                   <PanelLeftClose className="h-4 w-4 stroke-[1.75]" />
                 </button>
@@ -292,28 +270,33 @@ export function Sidebar({
           </div>
 
           {isCompact && (
-            <div className="flex justify-center border-b border-[#E2E5EB] py-2 dark:border-slate-800">
+            <div className="flex justify-center border-b border-[#EAECF0] py-2 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setCollapsed(false)}
                 title="Expandir barra lateral"
                 aria-label="Expandir barra lateral"
-                className="cursor-pointer rounded-[8px] p-1.5 text-[#64748B] transition-colors hover:bg-[#F1F3F5] hover:text-[#090D16] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                className="cursor-pointer rounded-[7px] p-1.5 text-[#667085] transition-colors hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <PanelLeftOpen className="h-4 w-4 stroke-[1.75]" />
               </button>
             </div>
           )}
 
-          {/* Navigation Sections */}
+          {/* Categorized Navigation */}
           <nav
             aria-label="Navegação principal"
-            className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5"
+            className="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-4"
           >
-            {sections.map((section) => (
-              <div key={section.title} className="space-y-1">
+            {sections.map((section, sIdx) => (
+              <div
+                key={section.title}
+                className={
+                  sIdx > 0 ? 'border-t border-[#EAECF0]/80 pt-3.5 dark:border-slate-800/80' : ''
+                }
+              >
                 {!isCompact && (
-                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748B] dark:text-slate-500">
+                  <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-[#667085] dark:text-slate-500">
                     {section.title}
                   </p>
                 )}
@@ -321,70 +304,72 @@ export function Sidebar({
                   {section.items.map((item) => {
                     const Icon = item.icon;
                     const isActive = activeTab === item.id;
-                    const metricText = getMetricText(item.id);
+                    const isLockedByPlan = !isTabAllowedForPlan(item.id, profile?.plan);
+                    const metricText = isLockedByPlan ? null : getMetricText(item.id);
                     const isAlertBadge =
-                      (handoffAlertsCount > 0 && (item.id === 'ai_agents' || item.id === 'inbox')) ||
-                      (pendingNoticesCount > 0 && item.id === 'templates') ||
-                      (pendingRegistrationsCount > 0 && item.id === 'admin');
+                      !isLockedByPlan &&
+                      ((handoffAlertsCount > 0 && (item.id === 'ai_agents' || item.id === 'inbox')) ||
+                        (pendingNoticesCount > 0 && item.id === 'templates') ||
+                        (pendingRegistrationsCount > 0 && item.id === 'admin'));
 
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        title={isCompact ? item.label : undefined}
+                        title={
+                          isCompact
+                            ? isLockedByPlan
+                              ? `${item.label} (Plano Escala)`
+                              : item.label
+                            : undefined
+                        }
                         onClick={() => {
                           onSelectTab(item.id);
                           onCloseMobile();
                         }}
-                        className={`group flex w-full cursor-pointer items-center rounded-[8px] text-[13px] transition-colors duration-150 whitespace-nowrap ${
-                          isCompact ? 'justify-center px-2 py-2.5' : 'justify-between px-2.5 py-2'
+                        className={`group relative flex w-full cursor-pointer items-center rounded-[7px] text-[13px] transition-colors duration-150 whitespace-nowrap ${
+                          isCompact ? 'justify-center px-2 py-2.5' : 'justify-between px-2.5 py-[7px]'
                         } ${
                           isActive
-                            ? 'bg-[#090D16] font-semibold text-white dark:bg-white dark:text-[#090D16]'
-                            : 'font-medium text-[#475569] hover:bg-[#F1F3F5] hover:text-[#090D16] dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
+                            ? 'bg-[#F2F4F7] font-medium text-[#101828] dark:bg-slate-800/90 dark:text-white'
+                            : isLockedByPlan
+                              ? 'font-normal text-[#667085] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-400 dark:hover:bg-slate-800/50 dark:hover:text-white'
+                              : 'font-normal text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-300 dark:hover:bg-slate-800/50 dark:hover:text-white'
                         }`}
                       >
+                        {isActive && !isCompact && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[#16A36A]"
+                          />
+                        )}
                         <span className="flex min-w-0 items-center gap-2.5">
                           <Icon
-                            className={`h-[17px] w-[17px] shrink-0 stroke-[1.75] ${
+                            className={`h-4 w-4 shrink-0 stroke-[1.75] ${
                               isActive
-                                ? 'text-white dark:text-[#090D16]'
-                                : 'text-[#64748B] group-hover:text-[#090D16] dark:text-slate-400 dark:group-hover:text-white'
+                                ? 'text-[#16A36A] dark:text-emerald-400'
+                                : 'text-[#667085] group-hover:text-[#101828] dark:text-slate-400 dark:group-hover:text-white'
                             }`}
                             aria-hidden="true"
                           />
-                          {!isCompact && (
-                            <span className="truncate">
-                              {item.stepPrefix ? (
-                                <>
-                                  <span
-                                    className={`mr-1.5 font-mono text-[11px] tabular-nums ${
-                                      isActive
-                                        ? 'text-slate-300 dark:text-slate-500'
-                                        : 'text-[#64748B] dark:text-slate-500'
-                                    }`}
-                                  >
-                                    {item.stepPrefix}.
-                                  </span>
-                                  {item.label}
-                                </>
-                              ) : (
-                                item.label
-                              )}
-                            </span>
-                          )}
+                          {!isCompact && <span className="truncate">{item.label}</span>}
                         </span>
 
-                        {!isCompact && metricText && (
+                        {!isCompact && isLockedByPlan && (
+                          <span className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-[#FDE68A] bg-[#FFFBEB] px-1.5 py-0.5 text-[10px] font-medium text-[#B45309] dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
+                            <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                            <span>Escala</span>
+                          </span>
+                        )}
+
+                        {!isCompact && !isLockedByPlan && metricText && (
                           <span
-                            className={`ml-2 shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                            className={`ml-2 shrink-0 rounded-[5px] px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${
                               isAlertBadge
-                                ? isActive
-                                  ? 'text-amber-300 dark:text-amber-600'
-                                  : 'text-[#D97706] dark:text-amber-400'
+                                ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] dark:bg-amber-950/40 dark:border-amber-800/60 dark:text-amber-300'
                                 : isActive
-                                  ? 'text-slate-300 dark:text-slate-600'
-                                  : 'text-[#64748B] dark:text-slate-400'
+                                  ? 'bg-white text-[#101828] border border-[#EAECF0] dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200'
+                                  : 'text-[#667085] dark:text-slate-400'
                             }`}
                           >
                             {metricText}
@@ -399,47 +384,56 @@ export function Sidebar({
           </nav>
         </div>
 
-        {/* Integrated Workspace Console Footer (Quota + Theme + Account) */}
-        <div className="shrink-0 space-y-2.5 border-t border-[#E2E5EB] bg-[#F8F9FB] p-3 dark:border-slate-800 dark:bg-[#0D1321]">
+        {/* Clean Footer: Profile + Plan + Account Status + Utilities */}
+        <div className="shrink-0 space-y-2.5 border-t border-[#EAECF0] bg-[#F9FAFB] p-3 dark:border-slate-800 dark:bg-[#0E131D]">
           {!isCompact && (
-            <button
-              type="button"
-              onClick={() => {
-                onSelectTab('billing');
-                onCloseMobile();
-              }}
-              className="w-full cursor-pointer rounded-[8px] border border-[#E2E5EB] bg-white px-2.5 py-2 text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#101726] dark:hover:border-slate-700"
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-medium text-[#475569] dark:text-slate-400">
-                  Envios hoje
-                </span>
-                <span className="font-mono font-semibold tabular-nums text-[#090D16] dark:text-white">
-                  {sentTodayTotal}/{dailyLimit}
-                </span>
-              </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-[4px] bg-[#E2E5EB] dark:bg-slate-800">
-                <div
-                  className={`h-full transition-all duration-150 ${
-                    usagePercent >= 85 ? 'bg-[#D97706]' : 'bg-[#16A34A]'
+            <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#EAECF0] bg-white px-2.5 py-2 dark:border-slate-800 dark:bg-[#111622]">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTab('billing');
+                  onCloseMobile();
+                }}
+                className="flex items-center gap-1.5 text-[11px] font-medium text-[#101828] hover:text-[#16A36A] transition-colors dark:text-slate-200"
+              >
+                <span>Plano {planName}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectTab('connections');
+                  onCloseMobile();
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] text-[#667085] hover:text-[#101828] transition-colors dark:text-slate-400 dark:hover:text-white"
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connectedCount > 0 ? 'bg-[#16A36A]' : 'bg-[#D97706]'
                   }`}
-                  style={{ width: `${usagePercent}%` }}
+                  aria-hidden="true"
                 />
-              </div>
-            </button>
+                <span className="tabular-nums">
+                  {connectedCount > 0
+                    ? `${connectedCount} online`
+                    : profile?.accessStatus === 'approved' || profile?.role === 'admin'
+                      ? 'Conta ativa'
+                      : 'Pendente'}
+                </span>
+              </button>
+            </div>
           )}
 
-          {/* User Profile Row */}
-          <div className={`flex items-center ${isCompact ? 'justify-center' : 'gap-2.5 px-1'}`}>
+          {/* Profile */}
+          <div className={`flex items-center ${isCompact ? 'justify-center' : 'gap-2.5 px-0.5'}`}>
             {user.photoURL ? (
               <img
                 src={user.photoURL}
                 alt={profile?.displayName || user.displayName || 'Usuário'}
                 referrerPolicy="no-referrer"
-                className="h-8 w-8 shrink-0 rounded-[8px] border border-[#E2E5EB] object-cover dark:border-slate-700"
+                className="h-8 w-8 shrink-0 rounded-[7px] border border-[#EAECF0] object-cover dark:border-slate-700"
               />
             ) : (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#090D16] text-xs font-bold text-white dark:bg-white dark:text-[#090D16]">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] bg-[#101828] text-[11px] font-semibold text-white dark:bg-white dark:text-[#101828]">
                 {(profile?.displayName || user.displayName || user.email || 'U')
                   .slice(0, 2)
                   .toUpperCase()}
@@ -447,17 +441,17 @@ export function Sidebar({
             )}
             {!isCompact && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-[#090D16] dark:text-white">
+                <p className="truncate text-xs font-medium text-[#101828] dark:text-white">
                   {profile?.displayName || user.displayName || 'Operador'}
                 </p>
-                <p className="truncate text-[11px] text-[#64748B] dark:text-slate-400">
+                <p className="truncate text-[11px] text-[#667085] dark:text-slate-400">
                   {user.email}
                 </p>
               </div>
             )}
           </div>
 
-          {/* Theme + Sign Out Utility Strip */}
+          {/* Theme + Sign Out */}
           <div className={`flex items-center gap-1.5 ${isCompact ? 'flex-col' : ''}`}>
             {onToggleTheme && (
               <button
@@ -465,7 +459,7 @@ export function Sidebar({
                 onClick={onToggleTheme}
                 title={theme === 'light' ? 'Ativar tema escuro' : 'Ativar tema claro'}
                 aria-label={theme === 'light' ? 'Ativar tema escuro' : 'Ativar tema claro'}
-                className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-[#E2E5EB] bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:bg-[#F1F3F5] hover:text-[#090D16] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white ${
+                className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#475467] transition-colors hover:bg-[#F9FAFB] hover:text-[#101828] dark:border-slate-800 dark:bg-[#111622] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white ${
                   isCompact ? 'w-10' : 'flex-1'
                 }`}
               >
@@ -483,7 +477,7 @@ export function Sidebar({
               onClick={onSignOut}
               title="Sair da conta"
               aria-label="Sair da conta"
-              className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] border border-[#E2E5EB] bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors hover:border-red-200 hover:bg-[#FEE2E2]/50 hover:text-[#B91C1C] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/30 dark:hover:text-red-300 ${
+              className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#475467] transition-colors hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C] dark:border-slate-800 dark:bg-[#111622] dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/30 dark:hover:text-red-300 ${
                 isCompact ? 'w-10' : 'flex-1'
               }`}
             >
@@ -505,7 +499,7 @@ export function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#101828]/40 backdrop-blur-[2px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

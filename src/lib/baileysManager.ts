@@ -6,6 +6,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   type proto,
   type WASocket,
@@ -257,20 +258,35 @@ async function openBaileysSocket(sess: InternalBaileysSession, requestPairing: b
   try {
     const authDir = resolveIsolatedSessionDir(sess.ownerUid, sess.instanceId);
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({
-      version: [2, 3000, 1023223821] as [number, number, number],
-    }));
+    let version: [number, number, number] = [2, 3000, 1057361855];
+    try {
+      const waWeb = await Promise.race([
+        fetchLatestWaWebVersion({}),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+      ]);
+      if (waWeb?.version && waWeb.version.length === 3) {
+        version = waWeb.version;
+      } else {
+        const latest = await fetchLatestBaileysVersion().catch(() => null);
+        if (latest?.version && latest.version[2] >= 1057000000) {
+          version = latest.version;
+        }
+      }
+    } catch {
+      // keep safe WA Web version fallback
+    }
 
     const sock = makeWASocket({
       version,
       auth: state,
       logger: silentLogger,
-      browser: Browsers.macOS('Desktop'),
+      browser: Browsers.ubuntu('Chrome'),
       printQRInTerminal: false,
       markOnlineOnConnect: false,
       syncFullHistory: false,
-      connectTimeoutMs: 25_000,
-      defaultQueryTimeoutMs: 20_000,
+      connectTimeoutMs: 30_000,
+      defaultQueryTimeoutMs: 25_000,
+      keepAliveIntervalMs: 30_000,
       getMessage: async (key) => {
         if (key?.id) {
           return sess.recentMessages.get(key.id);

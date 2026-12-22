@@ -42,6 +42,8 @@ export function resolveApiUrl(url: string): string {
   return `${API_BASE_URL}${url.startsWith('/') ? url : `/${url}`}`;
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 45000;
+
 async function performAuthorizedFetch(
   url: string,
   options: RequestInit,
@@ -52,10 +54,41 @@ async function performAuthorizedFetch(
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(resolveApiUrl(url), {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(resolveApiUrl(url), {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (
+      (err instanceof DOMException || err instanceof Error) &&
+      err.name === 'AbortError' &&
+      !externalSignal?.aborted
+    ) {
+      throw new ApiError(
+        'A solicitação excedeu o tempo limite (45s). Verifique a conexão WhatsApp e tente novamente.',
+        408
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 export async function apiFetch<T>(

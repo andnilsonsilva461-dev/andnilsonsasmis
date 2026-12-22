@@ -13,6 +13,9 @@ import {
   ArrowUpRight,
   FolderOpen,
   Layers,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import type { Lead, LeadStage, WorkspaceTab } from '../types';
 import { STAGE_LABELS } from '../types';
@@ -28,7 +31,16 @@ import {
   EmptyState,
   Input,
   PageHeader,
+  Pagination,
+  Table,
+  TableBody,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  Td,
   Textarea,
+  Th,
 } from './ui';
 
 interface LeadsTabProps {
@@ -49,6 +61,8 @@ interface LeadsTabProps {
     all?: boolean;
   }) => Promise<number>;
   onUpdateStage: (lead: Lead, stage: LeadStage) => Promise<void>;
+  onUpdatePhone?: (lead: Lead, phone: string) => Promise<void>;
+  onNormalizePhones?: () => Promise<{ checkedCount: number; fixedCount: number; invalidCount: number }>;
   onDeleteLead: (lead: Lead) => Promise<void>;
   onNavigate?: (tab: WorkspaceTab) => void;
 }
@@ -62,11 +76,13 @@ const STAGE_FILTERS: { id: 'todos' | LeadStage; label: string }[] = [
   { id: 'descartado', label: 'Descartado' },
 ];
 
+const LEADS_PAGE_SIZE = 25;
+
 const STAGE_SELECT_STYLES: Record<LeadStage, string> = {
   novo: 'border-[#BFDBFE] bg-[#DBEAFE]/60 text-[#1D4ED8] dark:border-blue-800/60 dark:bg-blue-950/50 dark:text-blue-300',
-  contatado: 'border-[#E2E5EB] bg-[#F8F9FB] text-[#475569] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  respondeu: 'border-[#BBF7D0] bg-[#DCFCE7] text-[#166534] dark:border-emerald-800/60 dark:bg-[#16A34A]/20 dark:text-emerald-300',
-  qualificado: 'border-[#16A34A] bg-[#16A34A] text-white dark:border-emerald-600 dark:bg-[#15803D]',
+  contatado: 'border-[#EAECF0] bg-[#F9FAFB] text-[#475467] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  respondeu: 'border-[#BBF7D0] bg-[#ECFDF5] text-[#166534] dark:border-emerald-800/60 dark:bg-[#16A36A]/20 dark:text-emerald-300',
+  qualificado: 'border-[#16A36A] bg-[#16A36A] text-white dark:border-emerald-600 dark:bg-[#15803D]',
   descartado: 'border-[#FECACA] bg-[#FEE2E2]/70 text-[#B91C1C] dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300',
 };
 
@@ -115,12 +131,15 @@ export function LeadsTab({
   onBulkAddLeads,
   onBulkDeleteLeads,
   onUpdateStage,
+  onUpdatePhone,
+  onNormalizePhones,
   onDeleteLead,
   onNavigate,
 }: LeadsTabProps) {
   const [search, setSearch] = useState('');
   const [nicheFilter, setNicheFilter] = useState<string>('ALL');
   const [stageFilter, setStageFilter] = useState<'todos' | LeadStage>('todos');
+  const [page, setPage] = useState(1);
   const [modalMode, setModalMode] = useState<'none' | 'single' | 'bulk'>('none');
 
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<string>>(new Set());
@@ -128,6 +147,10 @@ export function LeadsTab({
     null | 'selected' | 'niche' | 'all'
   >(null);
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const [normalizingPhones, setNormalizingPhones] = useState(false);
+  const [editingPhoneLeadId, setEditingPhoneLeadId] = useState<string | null>(null);
+  const [editingPhoneValue, setEditingPhoneValue] = useState('');
+  const [savingPhoneId, setSavingPhoneId] = useState<string | null>(null);
 
   // Single lead state
   const [name, setName] = useState('');
@@ -178,6 +201,17 @@ export function LeadsTab({
     return leads.filter((l) => getLeadNiche(l) === nicheFilter);
   }, [leads, nicheFilter]);
 
+  const nonStandardPhoneCount = useMemo(() => {
+    let total = 0;
+    for (const l of leads) {
+      const normalized = normalizePhoneBR(l.phone || '');
+      if (!normalized || normalized !== l.phone) {
+        total += 1;
+      }
+    }
+    return total;
+  }, [leads]);
+
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     return leadsInActiveNiche.filter((lead) => {
@@ -223,8 +257,23 @@ export function LeadsTab({
     });
   }, [leads]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, nicheFilter, stageFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / LEADS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedLeads = useMemo(
+    () =>
+      filteredLeads.slice(
+        (safePage - 1) * LEADS_PAGE_SIZE,
+        safePage * LEADS_PAGE_SIZE
+      ),
+    [filteredLeads, safePage]
+  );
+
   const allVisibleSelected =
-    filteredLeads.length > 0 && filteredLeads.every((l) => selectedLeadIds.has(l.id));
+    paginatedLeads.length > 0 && paginatedLeads.every((l) => selectedLeadIds.has(l.id));
 
   const isFiltered =
     nicheFilter !== 'ALL' || stageFilter !== 'todos' || search.trim().length > 0;
@@ -307,13 +356,13 @@ export function LeadsTab({
     if (allVisibleSelected) {
       setSelectedLeadIds((prev) => {
         const next = new Set(prev);
-        for (const l of filteredLeads) next.delete(l.id);
+        for (const l of paginatedLeads) next.delete(l.id);
         return next;
       });
     } else {
       setSelectedLeadIds((prev) => {
         const next = new Set(prev);
-        for (const l of filteredLeads) next.add(l.id);
+        for (const l of paginatedLeads) next.add(l.id);
         return next;
       });
     }
@@ -454,8 +503,8 @@ export function LeadsTab({
 
       <PageHeader
         icon={<Users className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />}
-        iconTone="blue"
-        title="2. Base de Leads & Nichos"
+        breadcrumbs={[{ label: 'Operação' }, { label: 'Base de leads' }]}
+        title="Base de Leads & Nichos"
         subtitle="Organize contatos importados do Google Maps em pastas por nicho e gerencie o funil."
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -470,26 +519,26 @@ export function LeadsTab({
               >
                 <Download className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
                 <span>Exportar CSV</span>
-                <ChevronDown className="h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                <ChevronDown className="h-3.5 w-3.5 text-[#667085]" aria-hidden="true" />
               </Button>
 
               {exportMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[#E2E5EB] bg-white p-1.5 shadow-lg z-30 dark:border-slate-700 dark:bg-[#101726]"
+                  className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-[10px] border border-[#EAECF0] bg-white p-1.5 shadow-lg z-30 dark:border-slate-700 dark:bg-[#111622]"
                 >
                   <button
                     type="button"
                     role="menuitem"
                     disabled={filteredLeads.length === 0}
                     onClick={() => handleExportCsv('filtered')}
-                    className="w-full rounded-[8px] px-3 py-2 text-left hover:bg-[#F8F9FB] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center justify-between gap-2 dark:hover:bg-slate-800"
+                    className="w-full rounded-[8px] px-3 py-2 text-left hover:bg-[#F9FAFB] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center justify-between gap-2 dark:hover:bg-slate-800"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#090D16] dark:text-white">
+                      <p className="text-xs font-semibold text-[#101828] dark:text-white">
                         {isFiltered ? 'Exportar nicho / filtro atual' : 'Exportar visualização atual'}
                       </p>
-                      <p className="text-xs text-[#64748B] truncate dark:text-slate-400">
+                      <p className="text-xs text-[#667085] truncate dark:text-slate-400">
                         {nicheFilter !== 'ALL' ? `Nicho: ${nicheFilter}` : 'Visualização atual da tabela'}
                       </p>
                     </div>
@@ -500,13 +549,13 @@ export function LeadsTab({
                     type="button"
                     role="menuitem"
                     onClick={() => handleExportCsv('all')}
-                    className="w-full rounded-[8px] px-3 py-2 text-left hover:bg-[#F8F9FB] cursor-pointer flex items-center justify-between gap-2 border-t border-[#E2E5EB] mt-1 pt-2 dark:border-slate-800 dark:hover:bg-slate-800"
+                    className="w-full rounded-[8px] px-3 py-2 text-left hover:bg-[#F9FAFB] cursor-pointer flex items-center justify-between gap-2 border-t border-[#EAECF0] mt-1 pt-2 dark:border-slate-800 dark:hover:bg-slate-800"
                   >
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[#090D16] dark:text-white">
+                      <p className="text-xs font-semibold text-[#101828] dark:text-white">
                         Exportar base completa
                       </p>
-                      <p className="text-xs text-[#64748B] dark:text-slate-400">
+                      <p className="text-xs text-[#667085] dark:text-slate-400">
                         Todos os nichos cadastrados
                       </p>
                     </div>
@@ -552,16 +601,50 @@ export function LeadsTab({
         </Alert>
       )}
 
+      {onNormalizePhones && nonStandardPhoneCount > 0 && modalMode === 'none' && (
+        <Alert
+          variant="warning"
+          action={
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={normalizingPhones}
+              onClick={async () => {
+                setNormalizingPhones(true);
+                setFormError('');
+                try {
+                  const res = await onNormalizePhones();
+                  setExportFeedback(
+                    res.invalidCount > 0
+                      ? `${res.fixedCount} número(s) padronizado(s) para 55+DDD. ${res.invalidCount} lead(s) possuem número inválido/incompleto e precisam de revisão manual.`
+                      : `${res.fixedCount} número(s) corrigido(s) e padronizado(s) para WhatsApp (55 + DDD).`
+                  );
+                  setTimeout(() => setExportFeedback(''), 7000);
+                } catch (err) {
+                  setFormError(err instanceof Error ? err.message : 'Erro ao padronizar números.');
+                } finally {
+                  setNormalizingPhones(false);
+                }
+              }}
+            >
+              {normalizingPhones ? 'Padronizando...' : 'Corrigir números agora'}
+            </Button>
+          }
+        >
+          Detectamos <strong className="tabular-nums">{nonStandardPhoneCount}</strong> lead(s) com telefone fora do padrão WhatsApp (55 + DDD).
+        </Alert>
+      )}
+
       {/* Unified 5-Cell Hairline Telemetry Ribbon */}
       {leadsInActiveNiche.length > 0 && (
         <Card padding="none" className="overflow-hidden">
-          <div className="grid grid-cols-2 divide-y divide-[#E2E5EB] sm:grid-cols-5 sm:divide-x sm:divide-y-0 dark:divide-slate-800">
+          <div className="grid grid-cols-2 divide-y divide-[#EAECF0] sm:grid-cols-5 sm:divide-x sm:divide-y-0 dark:divide-slate-800">
             {[
               {
                 id: 'todos' as const,
                 label: nicheFilter === 'ALL' ? 'Total na base' : `Nicho: ${nicheFilter}`,
                 count: stageCounts.total,
-                toneClass: 'text-[#090D16] dark:text-white',
+                toneClass: 'text-[#101828] dark:text-white',
               },
               {
                 id: 'novo' as const,
@@ -573,13 +656,13 @@ export function LeadsTab({
                 id: 'contatado' as const,
                 label: 'Contatados',
                 count: stageCounts.contatado,
-                toneClass: 'text-[#475569] dark:text-slate-300',
+                toneClass: 'text-[#475467] dark:text-slate-300',
               },
               {
                 id: 'respondeu' as const,
                 label: 'Responderam',
                 count: stageCounts.respondeu,
-                toneClass: 'text-[#16A34A] dark:text-emerald-400',
+                toneClass: 'text-[#16A36A] dark:text-emerald-400',
               },
               {
                 id: 'qualificado' as const,
@@ -594,26 +677,22 @@ export function LeadsTab({
                   key={item.id}
                   type="button"
                   onClick={() => setStageFilter(item.id)}
-                  className={`px-4 py-3.5 text-left transition-colors cursor-pointer ${
+                  className={`px-4 py-3.5 text-left transition-colors cursor-pointer border-b-2 ${
                     active
-                      ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                      : 'hover:bg-[#F8F9FB] dark:hover:bg-slate-800/40'
+                      ? 'border-b-[#16A36A] bg-[#ECFDF5]/70 dark:border-b-emerald-400 dark:bg-[#16A36A]/15'
+                      : 'border-b-transparent hover:bg-[#F9FAFB] dark:hover:bg-slate-800/40'
                   }`}
                 >
                   <p
                     className={`text-[11px] font-semibold uppercase tracking-wider truncate ${
                       active
-                        ? 'text-slate-300 dark:text-slate-600'
-                        : 'text-[#64748B] dark:text-slate-400'
+                        ? 'text-[#166534] dark:text-emerald-300'
+                        : 'text-[#667085] dark:text-slate-400'
                     }`}
                   >
                     {item.label}
                   </p>
-                  <p
-                    className={`mt-1 text-2xl font-bold font-display tabular-nums ${
-                      active ? 'text-white dark:text-[#090D16]' : item.toneClass
-                    }`}
-                  >
+                  <p className={`mt-1 text-2xl font-bold font-display tabular-nums ${item.toneClass}`}>
                     {item.count}
                   </p>
                 </button>
@@ -643,8 +722,8 @@ export function LeadsTab({
         <Card>
           <CardBody>
             <form onSubmit={handleSingleSubmit} className="space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E2E5EB] pb-3 dark:border-slate-800">
-                <h3 className="text-sm font-bold text-[#090D16] dark:text-white">
+              <div className="flex items-center justify-between border-b border-[#EAECF0] pb-3 dark:border-slate-800">
+                <h3 className="text-sm font-semibold text-[#101828] dark:text-white">
                   Adicionar contato individual
                 </h3>
                 <Button variant="ghost" size="xs" onClick={() => setModalMode('none')}>
@@ -737,14 +816,14 @@ export function LeadsTab({
         <Card>
           <CardBody>
             <form onSubmit={handleBulkSubmit} className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E5EB] pb-3 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAECF0] pb-3 dark:border-slate-800">
                 <div>
-                  <h3 className="text-sm font-bold text-[#090D16] dark:text-white">
+                  <h3 className="text-sm font-semibold text-[#101828] dark:text-white">
                     Importar CSV em base separada por nicho
                   </h3>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  <p className="text-xs text-[#667085] dark:text-slate-400">
                     Formato detectado:{' '}
-                    <strong className="font-semibold text-[#090D16] dark:text-white">
+                    <strong className="font-semibold text-[#101828] dark:text-white">
                       {parsedCsv.format === 'instant_data_scraper'
                         ? 'Instant Data Scraper (Google Maps: Link Maps + Empresa + Telefone)'
                         : 'CSV Padrão (Nome, WhatsApp, Empresa, Cargo)'}
@@ -773,15 +852,15 @@ export function LeadsTab({
                 </div>
               </div>
 
-              <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center dark:border-slate-800 dark:bg-[#0D1321]">
+              <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center dark:border-slate-800 dark:bg-[#0E131D]">
                 <div className="md:col-span-5 space-y-1">
                   <label
                     htmlFor="bulk-niche"
-                    className="block text-xs font-semibold text-[#090D16] dark:text-white"
+                    className="block text-xs font-semibold text-[#101828] dark:text-white"
                   >
                     Nome do nicho específico deste CSV
                   </label>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  <p className="text-xs text-[#667085] dark:text-slate-400">
                     Cada CSV fica agrupado em sua pasta para filtrar, disparar ou remover facilmente.
                   </p>
                 </div>
@@ -797,13 +876,13 @@ export function LeadsTab({
                   />
                   {existingNiches.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[#64748B] dark:text-slate-400">Existentes:</span>
+                      <span className="text-[#667085] dark:text-slate-400">Existentes:</span>
                       {existingNiches.slice(0, 6).map((n) => (
                         <button
                           key={n}
                           type="button"
                           onClick={() => setBulkNiche(n)}
-                          className="rounded-[6px] border border-[#E2E5EB] bg-white px-2.5 py-0.5 text-xs font-medium text-[#475569] hover:border-[#16A34A] hover:text-[#166534] cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          className="rounded-[6px] border border-[#EAECF0] bg-white px-2.5 py-0.5 text-xs font-medium text-[#475467] hover:border-[#16A36A] hover:text-[#166534] cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                         >
                           {n}
                         </button>
@@ -829,21 +908,21 @@ export function LeadsTab({
                 }}
                 className={`flex flex-wrap items-center justify-between gap-4 rounded-[10px] border border-dashed p-4 transition-colors duration-150 ${
                   isDraggingCsv
-                    ? 'border-[#16A34A] bg-[#DCFCE7]/50 dark:bg-[#16A34A]/10'
-                    : 'border-[#CBD5E1] bg-[#F8F9FB] dark:border-slate-700 dark:bg-[#0D1321]'
+                    ? 'border-[#16A36A] bg-[#ECFDF5]/60 dark:bg-[#16A36A]/10'
+                    : 'border-[#D0D5DD] bg-[#F9FAFB] dark:border-slate-700 dark:bg-[#0E131D]'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#DCFCE7] text-[#166534] shrink-0 dark:bg-[#16A34A]/20 dark:text-emerald-300">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-[8px] bg-[#ECFDF5] text-[#166534] shrink-0 dark:bg-[#16A36A]/20 dark:text-emerald-300">
                     <FileSpreadsheet className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#090D16] truncate dark:text-white">
+                    <p className="text-xs font-semibold text-[#101828] truncate dark:text-white">
                       {selectedFileName
                         ? `Arquivo carregado: ${selectedFileName}`
                         : 'Arraste o CSV do Instant Data Scraper aqui ou clique para selecionar'}
                     </p>
-                    <p className="text-xs text-[#64748B] dark:text-slate-400">
+                    <p className="text-xs text-[#667085] dark:text-slate-400">
                       Preenche automaticamente o nome do nicho a partir do arquivo CSV e extrai empresa, telefone e Maps.
                     </p>
                   </div>
@@ -851,7 +930,7 @@ export function LeadsTab({
 
                 <label
                   htmlFor="leads-csv-file-input"
-                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-[#E2E5EB] bg-white px-3 text-xs font-semibold text-[#090D16] hover:bg-[#F8F9FB] transition-colors cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-[#EAECF0] bg-white px-3 text-xs font-semibold text-[#101828] hover:bg-[#F9FAFB] transition-colors cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                 >
                   <Upload className="h-4 w-4" aria-hidden="true" />
                   <span>{selectedFileName ? 'Trocar .CSV' : 'Escolher .CSV'}</span>
@@ -859,9 +938,9 @@ export function LeadsTab({
               </div>
 
               {parsedBulkPreview.length > 0 && (
-                <div className="rounded-[10px] border border-[#E2E5EB] overflow-hidden bg-white dark:border-slate-800 dark:bg-[#101726]">
-                  <div className="bg-[#F8F9FB] border-b border-[#E2E5EB] px-3.5 py-2 flex items-center justify-between dark:border-slate-800 dark:bg-[#0D1321]">
-                    <span className="text-xs font-semibold text-[#090D16] tabular-nums dark:text-white">
+                <div className="rounded-[10px] border border-[#EAECF0] overflow-hidden bg-white dark:border-slate-800 dark:bg-[#111622]">
+                  <div className="bg-[#F9FAFB] border-b border-[#EAECF0] px-3.5 py-2 flex items-center justify-between dark:border-slate-800 dark:bg-[#0E131D]">
+                    <span className="text-xs font-semibold text-[#101828] tabular-nums dark:text-white">
                       Pré-visualização ({Math.min(parsedBulkPreview.length, 8)} de{' '}
                       {parsedBulkPreview.length})
                     </span>
@@ -872,24 +951,24 @@ export function LeadsTab({
                   <div className="max-h-52 overflow-y-auto overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-[#E2E5EB] bg-[#F8F9FB] text-[#475569] font-semibold dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-300">
+                        <tr className="border-b border-[#EAECF0] bg-[#F9FAFB] text-[#475467] font-semibold dark:border-slate-800 dark:bg-[#0E131D] dark:text-slate-300">
                           <th className="px-3 py-2">Empresa / Cliente</th>
                           <th className="px-3 py-2">Número</th>
                           <th className="px-3 py-2">Maps do Cliente</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#E2E5EB] dark:divide-slate-800">
+                      <tbody className="divide-y divide-[#EAECF0] dark:divide-slate-800">
                         {parsedBulkPreview.slice(0, 8).map((item, idx) => (
-                          <tr key={idx} className="hover:bg-[#F8F9FB] dark:hover:bg-slate-800/40">
-                            <td className="px-3 py-2 font-semibold text-[#090D16] max-w-[260px] truncate dark:text-white">
+                          <tr key={idx} className="hover:bg-[#F9FAFB] dark:hover:bg-slate-800/40">
+                            <td className="px-3 py-2 font-semibold text-[#101828] max-w-[260px] truncate dark:text-white">
                               {item.company || item.name}
                               {item.role && (
-                                <span className="block text-xs font-normal text-[#64748B] dark:text-slate-400">
+                                <span className="block text-xs font-normal text-[#667085] dark:text-slate-400">
                                   {item.role}
                                 </span>
                               )}
                             </td>
-                            <td className="px-3 py-2 font-mono text-[#475569] whitespace-nowrap dark:text-slate-300">
+                            <td className="px-3 py-2 font-mono text-[#475467] whitespace-nowrap dark:text-slate-300">
                               {formatPhoneDisplay(item.phone)}
                             </td>
                             <td className="px-3 py-2 whitespace-nowrap">
@@ -904,7 +983,7 @@ export function LeadsTab({
                                   <span>Abrir no Maps</span>
                                 </a>
                               ) : (
-                                <span className="text-[#94A3B8]">—</span>
+                                <span className="text-[#98A2B3]">—</span>
                               )}
                             </td>
                           </tr>
@@ -959,16 +1038,16 @@ export function LeadsTab({
         {leads.length > 0 && (
           <div className="space-y-4 lg:col-span-3">
             <Card padding="none" className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-[#E2E5EB] bg-[#F8F9FB] px-4 py-3 dark:border-slate-800 dark:bg-[#0D1321]">
+              <div className="flex items-center justify-between border-b border-[#EAECF0] bg-[#F9FAFB] px-4 py-3 dark:border-slate-800 dark:bg-[#0E131D]">
                 <div className="flex items-center gap-1.5">
-                  <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B] dark:text-slate-400">
+                  <FolderOpen className="h-3.5 w-3.5 text-[#16A36A]" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#667085] dark:text-slate-400">
                     Pastas de Nicho ({nicheSummaries.length})
                   </span>
                 </div>
               </div>
 
-              <div className="divide-y divide-[#E2E5EB] max-h-[340px] overflow-y-auto dark:divide-slate-800">
+              <div className="divide-y divide-[#EAECF0] max-h-[340px] overflow-y-auto dark:divide-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -976,10 +1055,10 @@ export function LeadsTab({
                     setConfirmDeleteMode(null);
                     setSelectedLeadIds(new Set());
                   }}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-semibold transition-colors ${
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors border-l-2 ${
                     nicheFilter === 'ALL'
-                      ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                      : 'text-[#475569] hover:bg-[#F8F9FB] hover:text-[#090D16] dark:text-slate-300 dark:hover:bg-slate-800/40'
+                      ? 'border-l-[#16A36A] bg-[#ECFDF5]/70 text-[#101828] font-semibold dark:border-l-emerald-400 dark:bg-[#16A36A]/10 dark:text-white'
+                      : 'border-l-transparent font-medium text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-300 dark:hover:bg-slate-800/40'
                   }`}
                 >
                   <span className="inline-flex items-center gap-2 truncate">
@@ -1002,10 +1081,10 @@ export function LeadsTab({
                         setConfirmDeleteMode(null);
                         setSelectedLeadIds(new Set());
                       }}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium transition-colors ${
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-left text-xs transition-colors border-l-2 ${
                         active
-                          ? 'bg-[#090D16] text-white font-semibold dark:bg-white dark:text-[#090D16]'
-                          : 'text-[#475569] hover:bg-[#F8F9FB] hover:text-[#090D16] dark:text-slate-300 dark:hover:bg-slate-800/40'
+                          ? 'border-l-[#16A36A] bg-[#ECFDF5]/70 text-[#101828] font-semibold dark:border-l-emerald-400 dark:bg-[#16A36A]/10 dark:text-white'
+                          : 'border-l-transparent font-medium text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828] dark:text-slate-300 dark:hover:bg-slate-800/40'
                       }`}
                     >
                       <span className="truncate">{niche.name}</span>
@@ -1018,7 +1097,7 @@ export function LeadsTab({
               </div>
 
               {/* Base Maintenance Footer */}
-              <div className="border-t border-[#E2E5EB] bg-[#F8F9FB] p-3 dark:border-slate-800 dark:bg-[#0D1321]">
+              <div className="border-t border-[#EAECF0] bg-[#F9FAFB] p-3 dark:border-slate-800 dark:bg-[#0E131D]">
                 {nicheFilter !== 'ALL' ? (
                   confirmDeleteMode === 'niche' ? (
                     <div className="space-y-2 rounded-[8px] border border-[#FECACA] bg-[#FEE2E2]/60 p-2.5 text-xs dark:border-red-900/60 dark:bg-red-950/50">
@@ -1099,29 +1178,16 @@ export function LeadsTab({
         <div className={`space-y-4 ${leads.length > 0 ? 'lg:col-span-9' : 'lg:col-span-12'}`}>
           {/* Stage Tabs & Search Toolbar */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-[8px] border border-[#E2E5EB] bg-white p-1 dark:border-slate-800 dark:bg-[#101726]">
-              {STAGE_FILTERS.map((f) => {
-                const active = stageFilter === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setStageFilter(f.id)}
-                    className={`rounded-[6px] px-2.5 py-1 text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                        : 'text-[#475569] hover:text-[#090D16] hover:bg-[#F8F9FB] dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                );
-              })}
-            </div>
+            <Tabs
+              variant="segmented"
+              value={stageFilter}
+              onChange={(v) => setStageFilter(v as 'todos' | LeadStage)}
+              items={STAGE_FILTERS.map((f) => ({ id: f.id, label: f.label }))}
+            />
 
             <div className="relative w-full md:w-72">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#98A2B3]"
                 aria-hidden="true"
               />
               <Input
@@ -1136,7 +1202,7 @@ export function LeadsTab({
 
           {/* Bulk Selected Bar */}
           {selectedLeadIds.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#86EFAC] bg-[#DCFCE7]/50 px-4 py-2.5 text-xs dark:border-emerald-700/60 dark:bg-[#16A34A]/15">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[#86EFAC] bg-[#ECFDF5] px-4 py-2.5 text-xs dark:border-emerald-700/60 dark:bg-[#16A36A]/15">
               <span className="font-semibold text-[#166534] tabular-nums dark:text-emerald-300">
                 {selectedLeadIds.size} lead(s) selecionado(s)
               </span>
@@ -1184,8 +1250,8 @@ export function LeadsTab({
           )}
 
           {/* Spreadsheet Table */}
-          <Card padding="none" className="overflow-hidden">
-            {filteredLeads.length === 0 ? (
+          {filteredLeads.length === 0 ? (
+            <Card padding="none" className="overflow-hidden">
               <EmptyState
                 icon={<Users className="h-6 w-6" aria-hidden="true" />}
                 title={leads.length === 0 ? 'Sua base de leads está vazia' : 'Nenhum lead encontrado'}
@@ -1203,136 +1269,206 @@ export function LeadsTab({
                   ) : undefined
                 }
               />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#E2E5EB] bg-[#F8F9FB] text-[11px] font-semibold uppercase tracking-[0.05em] text-[#64748B] dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-400">
-                      <th className="pl-4 pr-2 py-3 w-10">
-                        <input
-                          type="checkbox"
-                          aria-label="Selecionar todos os leads visíveis"
-                          checked={allVisibleSelected}
-                          onChange={toggleSelectAllVisible}
-                          className="rounded border-[#CBD5E1] text-[#16A34A] focus:ring-[#16A34A] cursor-pointer"
-                        />
-                      </th>
-                      <th className="px-3 py-3">Empresa / Contato</th>
-                      <th className="px-3 py-3">Nicho</th>
-                      <th className="px-3 py-3">WhatsApp</th>
-                      <th className="px-3 py-3">Segmento &amp; Maps</th>
-                      <th className="px-3 py-3">Estágio</th>
-                      <th className="px-4 py-3 text-right">Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E5EB] text-sm dark:divide-slate-800">
-                    {filteredLeads.map((lead) => {
-                      const checked = selectedLeadIds.has(lead.id);
-                      const leadNiche = getLeadNiche(lead);
-                      return (
-                        <tr
-                          key={lead.id}
-                          className={`transition-colors duration-150 ${
-                            checked
-                              ? 'bg-[#DCFCE7]/35 dark:bg-[#16A34A]/10'
-                              : 'hover:bg-[#F8F9FB] dark:hover:bg-slate-800/40'
-                          }`}
-                        >
-                          <td className="pl-4 pr-2 py-3">
-                            <input
-                              type="checkbox"
-                              aria-label={`Selecionar ${lead.name}`}
-                              checked={checked}
-                              onChange={() => toggleSelectLead(lead.id)}
-                              className="rounded border-[#CBD5E1] text-[#16A34A] focus:ring-[#16A34A] cursor-pointer"
-                            />
-                          </td>
-                          <td className="px-3 py-3">
-                            <p className="font-semibold text-[#090D16] dark:text-white">
-                              {lead.name}
+            </Card>
+          ) : (
+            <TableContainer>
+              <Table>
+                <TableHead>
+                  <TableRow className="hover:bg-transparent dark:hover:bg-transparent">
+                    <Th className="pl-4 pr-2 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Selecionar todos os leads visíveis"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        className="rounded border-[#D0D5DD] accent-[#16A36A] cursor-pointer"
+                      />
+                    </Th>
+                    <Th>Empresa / Contato</Th>
+                    <Th>Nicho</Th>
+                    <Th>WhatsApp</Th>
+                    <Th>Segmento &amp; Maps</Th>
+                    <Th>Estágio</Th>
+                    <Th className="text-right">Ação</Th>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {paginatedLeads.map((lead) => {
+                    const checked = selectedLeadIds.has(lead.id);
+                    const leadNiche = getLeadNiche(lead);
+                    return (
+                      <TableRow
+                        key={lead.id}
+                        className={checked ? 'bg-[#ECFDF5]/60 dark:bg-[#16A36A]/10' : ''}
+                      >
+                        <Td className="pl-4 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Selecionar ${lead.name}`}
+                            checked={checked}
+                            onChange={() => toggleSelectLead(lead.id)}
+                            className="rounded border-[#D0D5DD] accent-[#16A36A] cursor-pointer"
+                          />
+                        </Td>
+                        <Td>
+                          <p className="font-semibold text-[#101828] dark:text-white">
+                            {lead.name}
+                          </p>
+                          {lead.company && lead.company !== lead.name && (
+                            <p className="text-xs text-[#475467] dark:text-slate-300">
+                              {lead.company}
                             </p>
-                            {lead.company && lead.company !== lead.name && (
-                              <p className="text-xs text-[#475569] dark:text-slate-300">
-                                {lead.company}
-                              </p>
-                            )}
-                            {lead.notes && (
-                              <p className="text-xs text-[#64748B] truncate max-w-[240px] dark:text-slate-400">
-                                {lead.notes}
-                              </p>
-                            )}
-                          </td>
-                          <td className="px-3 py-3">
-                            <button
-                              type="button"
-                              onClick={() => setNicheFilter(leadNiche)}
-                              className="inline-flex items-center rounded-[6px] border border-[#E2E5EB] bg-[#F8F9FB] px-2 py-0.5 text-xs font-medium text-[#475569] hover:border-[#090D16] hover:text-[#090D16] cursor-pointer whitespace-nowrap transition-colors duration-150 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                            >
-                              {leadNiche}
-                            </button>
-                          </td>
-                          <td className="px-3 py-3 font-mono text-xs text-[#090D16] whitespace-nowrap dark:text-slate-200">
-                            {formatPhoneDisplay(lead.phone)}
-                          </td>
-                          <td className="px-3 py-3">
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              {lead.role && (
-                                <span className="text-[#475569] dark:text-slate-300">
-                                  {lead.role}
-                                </span>
-                              )}
-                              {lead.mapsUrl && (
-                                <a
-                                  href={lead.mapsUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[#2563EB] hover:underline font-medium whitespace-nowrap dark:text-blue-400"
+                          )}
+                          {lead.notes && (
+                            <p className="text-xs text-[#667085] truncate max-w-[240px] dark:text-slate-400">
+                              {lead.notes}
+                            </p>
+                          )}
+                        </Td>
+                        <Td>
+                          <button
+                            type="button"
+                            onClick={() => setNicheFilter(leadNiche)}
+                            className="inline-flex items-center rounded-[6px] border border-[#EAECF0] bg-[#F9FAFB] px-2 py-0.5 text-xs font-medium text-[#475467] hover:border-[#16A36A] hover:text-[#166534] cursor-pointer whitespace-nowrap transition-colors duration-150 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            {leadNiche}
+                          </button>
+                        </Td>
+                        <Td className="font-mono text-xs text-[#101828] whitespace-nowrap dark:text-slate-200">
+                          {editingPhoneLeadId === lead.id && onUpdatePhone ? (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={editingPhoneValue}
+                                onChange={(e) => setEditingPhoneValue(e.target.value)}
+                                placeholder="5511999998888"
+                                className="h-7 w-36 rounded-[6px] border border-[#D0D5DD] bg-white px-2 font-mono text-xs text-[#101828] focus:border-[#16A36A] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingPhoneId === lead.id}
+                                onClick={async () => {
+                                  setSavingPhoneId(lead.id);
+                                  setFormError('');
+                                  try {
+                                    await onUpdatePhone(lead, editingPhoneValue);
+                                    setEditingPhoneLeadId(null);
+                                    setExportFeedback('Número do lead atualizado com sucesso.');
+                                    setTimeout(() => setExportFeedback(''), 4000);
+                                  } catch (err) {
+                                    setFormError(
+                                      err instanceof Error ? err.message : 'Telefone inválido.'
+                                    );
+                                  } finally {
+                                    setSavingPhoneId(null);
+                                  }
+                                }}
+                                aria-label="Salvar telefone"
+                                className="rounded p-1 text-[#16A36A] hover:bg-[#ECFDF5] dark:hover:bg-emerald-950/40"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingPhoneLeadId(null)}
+                                aria-label="Cancelar edição de telefone"
+                                className="rounded p-1 text-[#667085] hover:bg-[#F2F4F7] dark:hover:bg-slate-800"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={
+                                  !normalizePhoneBR(lead.phone || '')
+                                    ? 'text-[#DC2626] dark:text-red-400'
+                                    : ''
+                                }
+                              >
+                                {formatPhoneDisplay(lead.phone)}
+                              </span>
+                              {onUpdatePhone && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingPhoneLeadId(lead.id);
+                                    setEditingPhoneValue(lead.phone || '');
+                                  }}
+                                  aria-label={`Editar telefone de ${lead.name}`}
+                                  className="rounded p-0.5 text-[#98A2B3] hover:text-[#101828] dark:hover:text-white"
                                 >
-                                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Maps</span>
-                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                                </a>
-                              )}
-                              {!lead.role && !lead.mapsUrl && (
-                                <span className="text-[#94A3B8]">—</span>
+                                  <Pencil className="h-3 w-3" />
+                                </button>
                               )}
                             </div>
-                          </td>
-                          <td className="px-3 py-3">
-                            <select
-                              aria-label={`Alterar estágio de ${lead.name}`}
-                              value={lead.stage}
-                              onChange={(e) => onUpdateStage(lead, e.target.value as LeadStage)}
-                              className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold focus:outline-none cursor-pointer ${
-                                STAGE_SELECT_STYLES[lead.stage]
-                              }`}
-                            >
-                              {(Object.keys(STAGE_LABELS) as LeadStage[]).map((st) => (
-                                <option key={st} value={st}>
-                                  {STAGE_LABELS[st]}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => onDeleteLead(lead)}
-                              aria-label={`Excluir ${lead.name}`}
-                              className="text-[#64748B] hover:text-[#DC2626]"
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+                          )}
+                        </Td>
+                        <Td>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {lead.role && (
+                              <span className="text-[#475467] dark:text-slate-300">
+                                {lead.role}
+                              </span>
+                            )}
+                            {lead.mapsUrl && (
+                              <a
+                                href={lead.mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#2563EB] hover:underline font-medium whitespace-nowrap dark:text-blue-400"
+                              >
+                                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Maps</span>
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </a>
+                            )}
+                            {!lead.role && !lead.mapsUrl && (
+                              <span className="text-[#98A2B3]">—</span>
+                            )}
+                          </div>
+                        </Td>
+                        <Td>
+                          <select
+                            aria-label={`Alterar estágio de ${lead.name}`}
+                            value={lead.stage}
+                            onChange={(e) => onUpdateStage(lead, e.target.value as LeadStage)}
+                            className={`rounded-[6px] border px-2.5 py-1 text-xs font-semibold focus:outline-none cursor-pointer ${
+                              STAGE_SELECT_STYLES[lead.stage]
+                            }`}
+                          >
+                            {(Object.keys(STAGE_LABELS) as LeadStage[]).map((st) => (
+                              <option key={st} value={st}>
+                                {STAGE_LABELS[st]}
+                              </option>
+                            ))}
+                          </select>
+                        </Td>
+                        <Td className="text-right">
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => onDeleteLead(lead)}
+                            aria-label={`Excluir ${lead.name}`}
+                            className="text-[#667085] hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </Button>
+                        </Td>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+              <Pagination
+                page={safePage}
+                totalPages={totalPages}
+                totalItems={filteredLeads.length}
+                pageSize={LEADS_PAGE_SIZE}
+                onPageChange={setPage}
+              />
+            </TableContainer>
+          )}
         </div>
       </div>
     </div>

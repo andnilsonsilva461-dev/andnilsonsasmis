@@ -8,8 +8,8 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 const paddingMap = {
   none: '',
   sm: 'p-4',
-  md: 'p-5 sm:p-6',
-  lg: 'p-6 sm:p-8',
+  md: 'p-5',
+  lg: 'p-6',
 };
 
 export const Card: React.FC<CardProps> = ({
@@ -21,9 +21,9 @@ export const Card: React.FC<CardProps> = ({
 }) => (
   <div
     className={[
-      'rounded-[12px] border border-[#E2E5EB] bg-white dark:border-slate-800 dark:bg-[#101726]',
+      'rounded-[10px] border border-[#EAECF0] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-slate-800 dark:bg-[#111622]',
       'transition-colors duration-150',
-      hover ? 'hover:border-slate-300 dark:hover:border-slate-700' : '',
+      hover ? 'hover:border-[#D0D5DD] dark:hover:border-slate-700' : '',
       paddingMap[padding],
       className,
     ]
@@ -50,7 +50,7 @@ export const CardHeader: React.FC<CardHeaderProps> = ({
   ...props
 }) => (
   <div
-    className={`flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E5EB] px-5 py-4 dark:border-slate-800 ${className}`}
+    className={`flex flex-wrap items-start justify-between gap-3 border-b border-[#EAECF0] px-5 py-4 dark:border-slate-800 ${className}`}
     {...props}
   >
     {children ? (
@@ -59,10 +59,12 @@ export const CardHeader: React.FC<CardHeaderProps> = ({
       <>
         <div className="min-w-0 space-y-0.5">
           {title && (
-            <h3 className="text-sm font-semibold text-[#090D16] dark:text-white">{title}</h3>
+            <h3 className="text-[14px] font-semibold tracking-tight text-[#101828] dark:text-white">
+              {title}
+            </h3>
           )}
           {subtitle && (
-            <p className="text-xs text-[#64748B] dark:text-slate-400">{subtitle}</p>
+            <p className="text-xs text-[#667085] dark:text-slate-400">{subtitle}</p>
           )}
         </div>
         {action && <div className="shrink-0">{action}</div>}

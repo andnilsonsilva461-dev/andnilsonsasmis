@@ -64,7 +64,7 @@ export type CampaignStatus =
   | 'cancelada'
   | 'erro';
 export type CampaignIntervalMode = 'fixed' | 'variable';
-export type CampaignIntervalPreset = '5s' | '30s' | '60s' | '180s' | '300s' | '600s' | 'custom';
+export type CampaignIntervalPreset = '5s' | '30s' | '60s' | '120s' | '180s' | '300s' | '600s' | '900s' | 'custom';
 export type CampaignAccountHealth = 'healthy' | 'warning' | 'restricted';
 export type CampaignQueueItemStatus =
   | 'pending'
@@ -101,9 +101,12 @@ export type WorkspaceTab =
   | 'ai_agents'
   | 'simulator'
   | 'inbox'
-  | 'security'
+  | 'reports'
   | 'billing'
-  | 'admin';
+  | 'settings'
+  | 'admin'
+  | 'legal_process'
+  | 'site_studio';
 export type UserRole = 'admin' | 'user';
 export type AccessStatus = 'unregistered' | 'pending' | 'approved' | 'rejected';
 export type AutomationTriggerType = 'on_reply' | 'no_reply_timeout';
@@ -242,6 +245,7 @@ export interface Campaign {
   pendingCount?: number;
   skippedCount?: number;
   failedCount: number;
+  rejectedCount?: number;
   avgIntervalSec?: number;
   pauseReason?: string;
   accountHealthStatus?: CampaignAccountHealth;
@@ -275,6 +279,7 @@ export interface CampaignQueueItem {
   status: CampaignQueueItemStatus;
   attempts: number;
   lastError: string;
+  rejectedReason?: string;
   externalMessageId: string;
   intervalAppliedSec: number;
   scheduledAfter?: TimestampValue;
@@ -338,6 +343,19 @@ export type CommercialState =
   | 'sem_interesse'
   | 'atendimento_humano';
 
+export type AIResponseLength = 'ultra_curto' | 'curto' | 'equilibrado' | 'detalhado';
+export type AIToneOfVoice = 'informal_whatsapp' | 'consultivo_direto' | 'formal_corporativo';
+export type AIAutoReplyMode = 'all_assigned' | 'only_business_hours' | 'draft_only';
+export type AIAgentCategory =
+  | 'vendas_diretas'
+  | 'qualificacao_sdr'
+  | 'agendamento'
+  | 'atendimento_suporte'
+  | 'pos_venda_retencao'
+  | 'cobranca_recuperacao'
+  | 'custom';
+export type AIPricePolicyMode = 'catalog_open' | 'approval_required';
+
 export interface AIAgent {
   id: string;
   ownerUid: string;
@@ -345,8 +363,29 @@ export interface AIAgent {
   name: string;
   companyName: string;
   specialty: string;
+  agentCategory: AIAgentCategory;
+  businessNiche: string;
+  targetAudience: string;
   pricingCatalog: string;
+  knowledgeBase: string;
+  objectionPlaybook: string;
+  closingGoal: string;
+  forbiddenTopics: string;
+  pricePolicyMode: AIPricePolicyMode;
   systemGuidelines: string;
+  responseLength: AIResponseLength;
+  maxReplyChars: number;
+  maxSentences: number;
+  maxQuestionsPerReply: number;
+  toneOfVoice: AIToneOfVoice;
+  useEmojis: boolean;
+  responseDelayMinSec: number;
+  responseDelayMaxSec: number;
+  debounceSeconds: number;
+  simulateTyping: boolean;
+  autoReplyMode: AIAutoReplyMode;
+  businessHoursStart: number;
+  businessHoursEnd: number;
   enabled: boolean;
   pausedManually?: boolean;
   createdAt: TimestampValue;
@@ -396,6 +435,8 @@ export interface AILeadSession {
   humanTakeoverAt?: TimestampValue;
   aiRepliesCount: number;
   lastError: string;
+  legalState?: string;
+  legalCandidateName?: string;
   lastMessageAt: TimestampValue;
   createdAt: TimestampValue;
   updatedAt: TimestampValue;
@@ -915,3 +956,166 @@ export const DRAW_STRATEGY_LABELS: Record<DrawStrategy, string> = {
   random: 'Aleatório a cada envio',
   round_robin: 'Em ordem (1 → 2 → 3)',
 };
+
+export type LegalConsultationOutcome =
+  | 'awaiting_identity'
+  | 'consulted_success'
+  | 'cpf_not_found'
+  | 'datajud_not_found'
+  | 'datajud_error'
+  | 'financial_handoff'
+  | 'other_subject_handoff';
+
+export interface LegalProcessConfig {
+  ownerUid: string;
+  enabled: boolean;
+  instanceId: string;
+  sheetUrl: string;
+  sheetProvider: 'manual' | 'google_sheets' | 'onedrive' | string;
+  autoSyncOnMessage: boolean;
+  lastSyncedAt?: TimestampValue;
+  lastSyncStatus: string;
+  lastSyncCount: number;
+  datajudConfigured?: boolean;
+  updatedAt?: TimestampValue;
+}
+
+export interface LegalClientRecord {
+  id: string;
+  ownerUid: string;
+  clientName: string;
+  cpfDigits: string;
+  processNumber: string;
+  tribunal: string;
+  source: string;
+  createdAt: TimestampValue;
+  updatedAt: TimestampValue;
+}
+
+export interface LegalConsultationLog {
+  id: string;
+  ownerUid: string;
+  sessionId: string;
+  phone: string;
+  senderName: string;
+  cpfQueried: string;
+  clientNameMatched: string;
+  processNumber: string;
+  tribunal: string;
+  rawMovement: string;
+  translatedReply: string;
+  outcome: LegalConsultationOutcome | string;
+  createdAt: TimestampValue;
+}
+
+export type SiteProjectStatus =
+  | 'rascunho'
+  | 'previa_gerada'
+  | 'abordado'
+  | 'interessado'
+  | 'aguardando_pix'
+  | 'pago'
+  | 'entregue';
+
+export type SiteTemplateKey =
+  | 'barbearia_estetica'
+  | 'clinica_saude'
+  | 'advocacia_servicos'
+  | 'delivery_local'
+  | 'negocio_local';
+
+export interface SiteProjectPayload {
+  headline: string;
+  subheadline: string;
+  badgeText: string;
+  aboutTitle: string;
+  aboutText: string;
+  ctaText: string;
+  services: Array<{ title: string; description: string }>;
+  differentials: string[];
+  testimonials: Array<{ author: string; role: string; quote: string }>;
+  faq: Array<{ question: string; answer: string }>;
+  whatsappDisplay: string;
+  cityLabel: string;
+}
+
+export interface SiteProject {
+  id: string;
+  ownerUid: string;
+  leadId: string;
+  slug: string;
+  businessName: string;
+  contactName: string;
+  phone: string;
+  niche: string;
+  city: string;
+  address: string;
+  currentWebsite: string;
+  sourceUrl: string;
+  templateKey: SiteTemplateKey | string;
+  brandColor: string;
+  priceBrl: number;
+  sitePayload: SiteProjectPayload;
+  status: SiteProjectStatus | string;
+  campaignId: string;
+  instanceId: string;
+  aiAgentId: string;
+  previewViews: number;
+  deliveredAt?: TimestampValue;
+  createdAt: TimestampValue;
+  updatedAt: TimestampValue;
+}
+
+export interface SitePixCharge {
+  id: string;
+  ownerUid: string;
+  projectId: string;
+  leadId: string;
+  txid: string;
+  provider: string;
+  externalChargeId: string;
+  amountBrl: number;
+  pixPayload: string;
+  status: 'pending' | 'paid' | 'cancelled' | 'expired' | string;
+  payerName: string;
+  paidAt?: TimestampValue;
+  deliveredViaWhatsapp: boolean;
+  createdAt: TimestampValue;
+  updatedAt: TimestampValue;
+}
+
+export interface SiteStudioConfig {
+  ownerUid: string;
+  pixKeyType: 'cpf' | 'cnpj' | 'email' | 'telefone' | 'aleatoria' | string;
+  pixKey: string;
+  pixBeneficiaryName: string;
+  pixCity: string;
+  defaultPriceBrl: number;
+  gatewayProvider: 'pix_estatico_manual' | 'mercadopago' | 'asaas' | 'pagarme' | string;
+  hasWebhookToken: boolean;
+  webhookTokenMasked: string;
+  hasGatewayAccessToken: boolean;
+  gatewayAccessTokenMasked: string;
+  defaultInstanceId: string;
+  defaultAgentId: string;
+  dailyProspectLimit: number;
+  autoDeliverOnPix: boolean;
+  deliveryMessageTemplate: string;
+  webhookUrl?: string;
+  updatedAt?: TimestampValue;
+}
+
+export interface SiteStudioMetrics {
+  todayBrl: number;
+  yesterdayBrl: number;
+  last7DaysBrl: number;
+  last30DaysBrl: number;
+  totalBrl: number;
+  paidCount: number;
+  pendingCount: number;
+  totalProjects: number;
+  previewsReadyCount: number;
+  deliveredCount: number;
+}
+
+

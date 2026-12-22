@@ -15,6 +15,7 @@ export interface RenderLeadVariables {
   mapsUrl?: string;
   service?: string;
   sellerName?: string;
+  sitePreviewUrl?: string;
 }
 
 export function extractTemplateVariables(template: string): string[] {
@@ -29,7 +30,7 @@ export function extractTemplateVariables(template: string): string[] {
 /**
  * Resolves spintax blocks like {Olá|Oi|Tudo bem} randomly per dispatch
  * and interpolates {{saudacao}}, {{nome}}, {{nome_contato}}, {{empresa}}, {{nome_empresa}},
- * {{cargo}}, {{segmento}}, {{cidade}}, {{servico}}, {{nome_vendedor}}.
+ * {{cargo}}, {{segmento}}, {{cidade}}, {{servico}}, {{nome_vendedor}}, {{site_preview_url}}.
  * Strictly never invents fake values when a lead field is empty — cleans up orphaned punctuation cleanly.
  */
 export function renderProspectingMessage(
@@ -44,6 +45,7 @@ export function renderProspectingMessage(
   const city = (lead.city || '').trim();
   const service = (lead.service || '').trim();
   const sellerName = (lead.sellerName || '').trim();
+  const sitePreviewUrl = (lead.sitePreviewUrl || '').trim();
   const saudacao = getGreetingByHour();
 
   // Replace variables using placeholders first so we can cleanly strip orphaned prepositions when a variable is empty
@@ -81,7 +83,9 @@ export function renderProspectingMessage(
     .replace(/\{\{\s*cargo\s*\}\}/gi, segment)
     .replace(/\{\{\s*cidade\s*\}\}/gi, city)
     .replace(/\{\{\s*servico\s*\}\}/gi, service)
-    .replace(/\{\{\s*nome_vendedor\s*\}\}/gi, sellerName);
+    .replace(/\{\{\s*nome_vendedor\s*\}\}/gi, sellerName)
+    .replace(/\{\{?\s*site_preview_url\s*\}?\}/gi, sitePreviewUrl)
+    .replace(/\{\{?\s*site_url\s*\}?\}/gi, sitePreviewUrl);
 
   const resolvedSpintax = withVariables.replace(
     /\{([^{}]+\|[^{}]*)\}/g,
@@ -195,17 +199,134 @@ export function pickMessageFromPool(
   return { index: idx, template: items[idx] };
 }
 
-export function normalizePhoneBR(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
+function isNonWhatsAppServiceNumber(digits: string): boolean {
+  const local = digits.startsWith('55') && digits.length >= 10 ? digits.slice(2) : digits;
+  if (/^0[3589]00\d{6,8}$/.test(local) || /^0[3589]00\d{6,8}$/.test(digits)) {
+    return true;
+  }
+  if (/^[34]00\d{5}$/.test(local) && local.length === 8) {
+    return true;
+  }
+  return false;
+}
+
+function isValidBrDdd(ddd: string): boolean {
+  return /^[1-9][1-9]$/.test(ddd);
+}
+
+function normalizeSinglePhoneBR(rawSegment: string): string {
+  const trimmed = String(rawSegment || '').trim();
+  if (!trimmed) return '';
+
+  const hasExplicitForeignPlus =
+    trimmed.startsWith('+') && !/^\+\s*55\b/.test(trimmed);
+
+  let digits = trimmed.replace(/\D/g, '');
   if (!digits) return '';
+
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
+
+  if (isNonWhatsAppServiceNumber(digits)) {
+    return '';
+  }
+
+  if (hasExplicitForeignPlus) {
+    return digits.length >= 8 && digits.length <= 15 ? digits : '';
+  }
+
+  // Strip duplicate 55 country code (e.g. 555511999998888)
+  if (digits.startsWith('5555') && (digits.length === 14 || digits.length === 15)) {
+    digits = digits.slice(2);
+  }
+
+  // Strip +55 0XX (e.g. 55011999998888 or 5501133334444)
+  if (digits.startsWith('550') && (digits.length === 13 || digits.length === 14)) {
+    digits = `55${digits.slice(3)}`;
+  }
+
+  // Strip +55 0 + 2-digit carrier + DDD + phone (e.g. 5501511999998888)
+  if (digits.startsWith('550') && (digits.length === 15 || digits.length === 16)) {
+    digits = `55${digits.slice(5)}`;
+  }
+
+  // Strip 0 + 2-digit carrier + DDD + phone (e.g. 015 11 99999-8888 -> 14 digits, or 015 11 3333-4444 -> 13 digits where index 5 != '9')
+  if (digits.startsWith('0') && digits.length === 14 && isValidBrDdd(digits.slice(3, 5))) {
+    digits = digits.slice(3);
+  } else if (
+    digits.startsWith('0') &&
+    digits.length === 13 &&
+    isValidBrDdd(digits.slice(3, 5)) &&
+    /[2-8]/.test(digits[5] || '')
+  ) {
+    digits = digits.slice(3);
+  }
+
+  // Strip leading trunk 0 (e.g. 011 99999-8888 -> 12 digits, 011 3333-4444 -> 11 digits)
+  if (digits.startsWith('0') && (digits.length === 11 || digits.length === 12)) {
+    digits = digits.slice(1);
+  }
+
+  if (isNonWhatsAppServiceNumber(digits)) {
+    return '';
+  }
+
   if ((digits.length === 10 || digits.length === 11) && !digits.startsWith('55')) {
-    return `55${digits}`;
+    if (isValidBrDdd(digits.slice(0, 2))) {
+      return `55${digits}`;
+    }
+    return '';
+  }
+
+  if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
+    return isValidBrDdd(digits.slice(2, 4)) ? digits : '';
+  }
+
+  return digits.length >= 10 && digits.length <= 15 ? digits : '';
+}
+
+export function normalizePhoneBR(raw: string): string {
+  const input = String(raw || '').trim();
+  if (!input) return '';
+
+  const segments = input
+    .split(/[;/|\n]+|\s+ou\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidates = (segments.length > 0 ? segments : [input])
+    .map((seg) => normalizeSinglePhoneBR(seg))
+    .filter((d) => d.length >= 10);
+
+  if (candidates.length === 0) {
+    return '';
+  }
+
+  // Prefer Brazilian mobile numbers (13 digits starting with 55 + DDD + 9) for WhatsApp
+  const mobile = candidates.find(
+    (d) => d.startsWith('55') && d.length === 13 && d[4] === '9'
+  );
+  if (mobile) return mobile;
+
+  const brLandline = candidates.find((d) => d.startsWith('55') && d.length === 12);
+  if (brLandline) return brLandline;
+
+  return candidates[0];
+}
+
+export function canonicalPhoneKeyBR(raw: string): string {
+  const digits = normalizePhoneBR(raw);
+  if (!digits) return '';
+  if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
+    return `55${digits.slice(2, 4)}${digits.slice(-8)}`;
   }
   return digits;
 }
 
 export function formatPhoneDisplay(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
+  const normalized = normalizePhoneBR(raw);
+  const digits = normalized || String(raw || '').replace(/\D/g, '');
   if (digits.length === 13 && digits.startsWith('55')) {
     return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 9)}-${digits.slice(9)}`;
   }

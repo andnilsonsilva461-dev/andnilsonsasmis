@@ -9,25 +9,40 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   jidNormalizedUser,
   useMultiFileAuthState,
+  type proto,
   type WASocket,
 } from '@whiskeysockets/baileys';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
-import { SAAS_PLANS, type SaaSPlanId } from './src/lib/plans.ts';
+import { ESCALA_REQUIRED_MESSAGE, SAAS_PLANS, type SaaSPlanId } from './src/lib/plans.ts';
 import { ensureDatabaseReady, hasDatabaseConfig } from './src/db/index.ts';
 import {
   createPoolDrawer,
+  normalizePhoneBR,
   renderProspectingMessage,
   resolveEffectivePool,
 } from './src/lib/spintax.ts';
 import type { DrawStrategy } from './src/types.ts';
 import {
+  classifyWhatsAppTransportError,
+  type ClassifiedWhatsAppError,
+} from './src/lib/whatsappGateway.ts';
+import { computeExponentialBackoffMs } from './src/lib/safeSendEngine.ts';
+import {
+  evaluateAndApplyAutomaticProtection,
+  findPersistentOptOutMatch,
+  getDecryptedInstanceSecrets,
+  getOrCreateSecurityControls,
+} from './src/db/securitySaaS.ts';
+import {
   ADMIN_EMAIL,
   BadRequestError,
   ForbiddenError,
   QuotaExceededError,
+  isAdminEmail,
   approveOrRevokeEmailByAdmin,
   approvePendingTemplateForUser,
   buildOrRefreshCampaignQueueForUser,
@@ -35,7 +50,7 @@ import {
   bulkDeleteLeadsForUser,
   bulkUpdateLeadSessionsStatusForUser,
   cancelPendingQueueItemsForCampaign,
-  checkDailyQuotaForUser,
+  claimCampaignQueueItem,
   createAgentForUser,
   createAgentNoticeForUser,
   createAutomationForUser,
@@ -67,11 +82,15 @@ import {
   getLeadSessionByIdForUser,
   getMessageTemplateByIdForUser,
   getNextPendingQueueItem,
+  getNextRetryWakeupMs,
   getOrCreateUser,
   getSaaSBootstrapData,
+  getAiWorkspaceSyncData,
   getTemplateAnalyticsForUser,
   getUserAccessState,
   getUserSummaryByUid,
+  hasCampaignSentOutboundToPhone,
+  hasInboundReplySinceForPhone,
   hasMessageWithExternalId,
   incrementInstanceSentToday,
   isPhoneOptedOutOrDiscarded,
@@ -89,12 +108,16 @@ import {
   listPreviousTemplateIdsForPhone,
   listRespondedContactsForUser,
   listRunningCampaignsForRecovery,
+  listSentContactsForCampaignForUser,
   markMessageDeliveredByExternalId,
   markRegistrationNotified,
+  normalizeLeadPhonesForUser,
   recalculateCampaignCountersFromQueue,
   recordAIAgentErrorForUser,
   recordAutomationExecutionForUser,
+  resetStaleProcessingQueueItems,
   resolveTemplatesForCampaign,
+  retryFailedQueueItemsForCampaign,
   reviewAccessRequestByAdmin,
   skipPendingQueueItemsForPhone,
   submitAccessRequest,
@@ -109,14 +132,70 @@ import {
   updateCampaignQueueItem,
   updateInstanceConnectionStatusById,
   updateInstanceForUser,
+  updateLeadSessionAgentForUser,
   updateLeadSessionControlForUser,
+  updateLeadSessionLegalStateForUser,
+  updateLeadPhoneForUser,
   updateLeadStageForUser,
   updateMessageTemplateForUser,
   updateUserPlan,
   updateUserWorkspace,
   upsertLeadAiConfigForUser,
   upsertLeadSessionForUser,
+  getLegalProcessConfigForUser,
+  upsertLegalProcessConfigForUser,
+  listLegalClientsForUser,
+  findLegalClientByCpfForUser,
+  upsertLegalClientForUser,
+  replaceOrUpsertSyncedLegalClientsForUser,
+  deleteLegalClientForUser,
+  listLegalConsultationsForUser,
+  createLegalConsultationForUser,
 } from './src/db/saas.ts';
+import {
+  buildGoogleSheetsCsvExportUrl,
+  detectLegalFinancialInquiry,
+  detectLegalOtherSubjectOrNewLead,
+  detectLegalProcessInquiry,
+  doubleCheckClientNameMatch,
+  extractCpfFromText,
+  formatCnjProcess,
+  formatCpfDisplay,
+  formatTribunalDisplay,
+  isLegalProcessExclusiveUser,
+  isSafeCloudSheetUrl,
+  normalizeCpf,
+  normalizeProcessDigits,
+  normalizeTribunalSlug,
+  parseSpreadsheetCsv,
+} from './src/lib/legalProcess.ts';
+import type { SiteProjectPayload } from './src/db/schema.ts';
+import {
+  computeSiteStudioMetrics,
+  createPixChargeForProject,
+  createSiteProjectForUser,
+  deleteSiteProjectForUser,
+  getLatestPixChargeForProjectPublic,
+  getRawSiteStudioConfigForUser,
+  getSitePixChargeByIdForUser,
+  getSiteProjectByIdForUser,
+  getSiteProjectBySlugPublic,
+  getSiteStudioConfigForUser,
+  incrementSiteProjectPreviewViews,
+  listLeadsForSiteStudioImport,
+  listSitePixChargesForUser,
+  listSiteProjectsForUser,
+  markPixChargePaidForUser,
+  updateSiteProjectForUser,
+  updateSiteStudioConfigForUser,
+  verifySiteStudioWebhookToken,
+} from './src/db/siteStudio.ts';
+import {
+  buildFallbackSitePayload,
+  renderPixCheckoutHtml,
+  renderSitePreviewHtml,
+} from './src/lib/sitePreviewRenderer.ts';
+import { isSiteStudioExclusiveUser } from './src/lib/siteStudioAccess.ts';
 
 type EngineType = 'baileys_native' | 'evolution_api' | 'wppconnect' | 'z_api';
 type ConnectionStatus = 'disconnected' | 'connecting' | 'qr_ready' | 'connected' | 'error';
@@ -147,6 +226,9 @@ interface BaileysSessionState {
   pushName: string;
   lastError: string;
   reconnectAttempts: number;
+  reconnectTimer?: ReturnType<typeof setTimeout> | null;
+  manuallyDisconnected?: boolean;
+  recentMessages?: Map<string, proto.IMessage>;
   updatedAt: number;
 }
 
@@ -169,6 +251,7 @@ const baileysSessions = new Map<string, BaileysSessionState>();
 const inboundQueues = new Map<string, InboundMessageEvent[]>();
 const processedExternalMessageIds = new Set<string>();
 const inFlightLeadSessions = new Set<string>();
+const pendingInboundAiTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const lidToPhoneMap = new Map<string, string>();
 const phoneToReplyJid = new Map<string, string>();
 const whatsappContactNames = new Map<string, Map<string, string>>();
@@ -216,18 +299,75 @@ function detectAccountRestrictionSignal(errMsg: string): { restricted: boolean; 
   if (/loggedout|401|not-authorized|desconectada pelo aplicativo/.test(text)) {
     return { restricted: true, reason: 'Sessão desconectada ou não autorizada pelo WhatsApp' };
   }
-  if (/banned|banid|blocked|bloquead|restricted|restrit|spam|abuse|rate-overlimit|429|403/.test(text)) {
+  if (/banned|banid|blocked|bloquead|restricted|restrit|spam|abuse|rate-overlimit|rate[- ]?limit|too many requests|429|403/.test(text)) {
     return {
       restricted: true,
-      reason: 'Sinal de restrição ou limite temporário retornado pela integração WhatsApp',
+      reason: 'Sinal de restrição ou limite técnico retornado pelo provedor WhatsApp',
     };
   }
   return { restricted: false, reason: '' };
 }
 
+function isInstanceConnectedLive(inst: {
+  id: string;
+  engine: string;
+  status?: string;
+  pausedManually?: boolean;
+  gatewayUrl?: string;
+  gatewayInstanceName?: string;
+}): boolean {
+  if (inst.pausedManually) return false;
+  if (inst.engine === 'baileys_native') {
+    const s = baileysSessions.get(inst.id);
+    return Boolean(s?.status === 'connected' && s.socket);
+  }
+  return Boolean(
+    inst.status === 'connected' && inst.gatewayUrl && inst.gatewayInstanceName
+  );
+}
+
+function projectLiveInstancesState<
+  T extends {
+    id: string;
+    engine: string;
+    status: string;
+    phoneNumber: string;
+    pushName: string;
+    lastError: string;
+  },
+>(rows: T[]): T[] {
+  return rows.map((inst) => {
+    if (inst.engine !== 'baileys_native') return inst;
+    const live = baileysSessions.get(inst.id);
+    if (live) {
+      return {
+        ...inst,
+        status: live.status,
+        phoneNumber: live.phoneNumber || inst.phoneNumber,
+        pushName: live.pushName || inst.pushName,
+        lastError: live.lastError || '',
+      };
+    }
+    const credsPath = path.join(SESSIONS_ROOT, inst.id, 'creds.json');
+    if (
+      ['connected', 'connecting', 'qr_ready'].includes(inst.status) &&
+      !fs.existsSync(credsPath)
+    ) {
+      return {
+        ...inst,
+        status: 'disconnected',
+      };
+    }
+    return inst;
+  });
+}
+
 async function sleepInterruptibleForCampaign(campaignId: string, totalMs: number): Promise<boolean> {
   const stepMs = 500;
-  let remaining = Math.max(0, totalMs);
+  let remaining =
+    process.env.OUTVANCE_TEST_MODE === '1'
+      ? Math.min(25, Math.max(0, totalMs))
+      : Math.max(0, totalMs);
   while (remaining > 0) {
     if (pausedCampaignSignals.has(campaignId)) {
       return false;
@@ -250,31 +390,71 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
       return;
     }
 
-    const [ownerProfile, libraryTemplates, userAgents] = await Promise.all([
+    // Restaura eventuais itens que ficaram presos em 'processing' após queda abrupta
+    await resetStaleProcessingQueueItems(campaignId);
+
+    const [ownerProfile, libraryTemplates, userAgents, userSiteProjects] = await Promise.all([
       getUserSummaryByUid(ownerUid),
       resolveTemplatesForCampaign(ownerUid, campaign),
-      campaign.aiAgentId ? listAgentsForUser(ownerUid) : Promise.resolve([]),
+      campaign.aiAgentEnabled || campaign.aiAgentId ? listAgentsForUser(ownerUid) : Promise.resolve([]),
+      listSiteProjectsForUser(ownerUid).catch(() => []),
     ]);
     const ownerSellerName = ownerProfile?.displayName || '';
-    const linkedAgent = campaign.aiAgentId
-      ? userAgents.find((a) => a.id === campaign!.aiAgentId) || null
-      : null;
+    const siteProjectByLeadId = new Map<string, (typeof userSiteProjects)[number]>();
+    const siteProjectByPhoneTail = new Map<string, (typeof userSiteProjects)[number]>();
+    for (const sp of userSiteProjects) {
+      if (sp.leadId) siteProjectByLeadId.set(sp.leadId, sp);
+      const tail = sanitizePhoneDigits(sp.phone).slice(-8);
+      if (tail.length === 8) siteProjectByPhoneTail.set(tail, sp);
+    }
+    const linkedAgent = campaign.aiAgentEnabled
+      ? (campaign.aiAgentId ? userAgents.find((a) => a.id === campaign!.aiAgentId) : null) ||
+        userAgents.find((a) => a.enabled && !a.pausedManually) ||
+        userAgents.find((a) => !a.pausedManually) ||
+        userAgents[0] ||
+        null
+      : campaign.aiAgentId
+        ? userAgents.find((a) => a.id === campaign!.aiAgentId) || null
+        : null;
     const defaultServiceLabel = linkedAgent?.specialty
       ? linkedAgent.specialty.slice(0, 80)
-      : 'criação de sites profissionais';
+      : linkedAgent?.businessNiche
+        ? linkedAgent.businessNiche.slice(0, 80)
+        : 'nossas soluções';
 
     const pool = resolveEffectivePool(campaign.messagePool, campaign.messageTemplate);
     const drawNextTemplate = createPoolDrawer(pool, (campaign.drawStrategy as DrawStrategy) || 'shuffle_no_repeat');
     let processedInCurrentBatch = 0;
 
     while (!pausedCampaignSignals.has(campaignId)) {
-      campaign = await getCampaignByIdForUser(ownerUid, campaignId);
+      const [latestCampaign, secControls, nextItem] = await Promise.all([
+        getCampaignByIdForUser(ownerUid, campaignId),
+        getOrCreateSecurityControls(ownerUid).catch(() => null),
+        getNextPendingQueueItem(campaignId),
+      ]);
+      campaign = latestCampaign;
       if (!campaign || campaign.status !== 'em_execucao') {
         break;
       }
 
-      const nextItem = await getNextPendingQueueItem(campaignId);
+      if (secControls?.emergencyPauseAll) {
+        await updateCampaignControlStateForUser(ownerUid, campaignId, {
+          status: 'pausada',
+          pauseReason: 'Parada global de emergência ativa: todos os envios foram interrompidos pelo operador.',
+          accountHealthStatus: 'warning',
+          pausedAt: new Date(),
+        });
+        break;
+      }
+
       if (!nextItem) {
+        const retryWakeupMs = await getNextRetryWakeupMs(campaignId);
+        if (retryWakeupMs !== null) {
+          const waitRetryMs = Math.min(30000, Math.max(250, retryWakeupMs));
+          const shouldContinueRetry = await sleepInterruptibleForCampaign(campaignId, waitRetryMs);
+          if (!shouldContinueRetry) break;
+          continue;
+        }
         await recalculateCampaignCountersFromQueue(campaignId);
         await updateCampaignControlStateForUser(ownerUid, campaignId, {
           status: 'concluida',
@@ -285,24 +465,41 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         break;
       }
 
-      // Check opt-out / discarded protection before touching WhatsApp
-      const optCheck = await isPhoneOptedOutOrDiscarded(ownerUid, nextItem.phone);
-      if (optCheck.blocked) {
+      // Check opt-out / reply / duplicate / instances / lead profile in one parallel batch
+      const [
+        optCheck,
+        persistentOpt,
+        existingSession,
+        alreadyLoggedOutbound,
+        userInstances,
+        matchedLead,
+      ] = await Promise.all([
+        isPhoneOptedOutOrDiscarded(ownerUid, nextItem.phone),
+        findPersistentOptOutMatch(ownerUid, nextItem.phone).catch(() => null),
+        findLeadSessionByPhone(ownerUid, nextItem.phone),
+        hasCampaignSentOutboundToPhone(ownerUid, campaign.id, nextItem.phone),
+        listInstancesForUser(ownerUid),
+        findLeadByPhoneForUser(ownerUid, nextItem.phone),
+      ]);
+
+      if (optCheck.blocked || persistentOpt) {
         await updateCampaignQueueItem(nextItem.id, {
           status: 'skipped_optout',
-          lastError: optCheck.reason || 'Contato descadastrado.',
+          lastError: optCheck.reason || persistentOpt?.reason || 'Contato descadastrado.',
           processedAt: new Date(),
         });
         await recalculateCampaignCountersFromQueue(campaignId);
         continue;
       }
 
-      // Check if contact already replied in AI session or inbound history since campaign start
-      const existingSession = await findLeadSessionByPhone(ownerUid, nextItem.phone);
-      if (existingSession && campaign.startedAt) {
-        const lastSessMs = new Date(existingSession.lastMessageAt).getTime();
-        const startedMs = new Date(campaign.startedAt).getTime();
-        if (lastSessMs > startedMs && existingSession.campaignId === campaign.id) {
+      // Check if contact already replied via inbound message since campaign start
+      if (campaign.startedAt) {
+        const repliedSinceStart = await hasInboundReplySinceForPhone(
+          ownerUid,
+          nextItem.phone,
+          new Date(campaign.startedAt)
+        ).catch(() => false);
+        if (repliedSinceStart) {
           await updateCampaignQueueItem(nextItem.id, {
             status: 'skipped_replied',
             lastError: 'Contato respondeu — disparo subsequente interrompido.',
@@ -313,40 +510,23 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         }
       }
 
-      // Enforce plan & instance limits
-      if (campaign.mode !== 'simulacao') {
-        try {
-          await checkDailyQuotaForUser(ownerUid);
-        } catch (quotaErr) {
-          const reason =
-            quotaErr instanceof Error
-              ? `Pausa automática: ${quotaErr.message}`
-              : 'Pausa automática: limite diário do plano atingido.';
-          await updateCampaignControlStateForUser(ownerUid, campaignId, {
-            status: 'pausada',
-            pauseReason: reason,
-            accountHealthStatus: 'warning',
-            pausedAt: new Date(),
-          });
-          break;
-        }
+      // Post-crash duplicate protection: verify if outbound for this campaign + phone already completed in message_logs
+      if (alreadyLoggedOutbound) {
+        await updateCampaignQueueItem(nextItem.id, {
+          status: 'skipped_duplicate',
+          lastError: 'Envio já registrado no histórico desta campanha (duplicidade evitada).',
+          processedAt: new Date(),
+        });
+        await recalculateCampaignCountersFromQueue(campaignId);
+        continue;
       }
-
-      const userInstances = await listInstancesForUser(ownerUid);
-      const isInstanceConnected = (inst: (typeof userInstances)[number]) => {
-        if (inst.engine === 'baileys_native') {
-          const s = baileysSessions.get(inst.id);
-          return Boolean(s?.status === 'connected' && s.socket);
-        }
-        return Boolean(inst.gatewayUrl && inst.gatewayInstanceName);
-      };
 
       let targetInst: (typeof userInstances)[number] | undefined;
       if (campaign.instanceId === 'auto_rotate') {
         const readyList =
           campaign.mode === 'simulacao'
-            ? userInstances
-            : userInstances.filter((i) => isInstanceConnected(i) && (i.sentToday || 0) < (i.dailyLimit || 120));
+            ? userInstances.filter((i) => !i.pausedManually)
+            : userInstances.filter((i) => isInstanceConnectedLive(i));
         if (readyList.length > 0) {
           targetInst = readyList[nextItem.position % readyList.length];
         }
@@ -359,7 +539,7 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
           status: 'pausada',
           pauseReason:
             campaign.mode === 'real'
-              ? 'Pausa automática: nenhuma instância WhatsApp conectada ou dentro do limite diário disponível.'
+              ? 'Pausa automática: nenhuma conexão WhatsApp ativa ou disponível para disparo.'
               : 'Pausa automática: instância vinculada não encontrada.',
           accountHealthStatus: 'warning',
           pausedAt: new Date(),
@@ -367,7 +547,17 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         break;
       }
 
-      if (campaign.mode === 'real' && !isInstanceConnected(targetInst)) {
+      if (targetInst.pausedManually) {
+        await updateCampaignControlStateForUser(ownerUid, campaignId, {
+          status: 'pausada',
+          pauseReason: `Pausa automática: a conexão WhatsApp "${targetInst.name}" está pausada manualmente.`,
+          accountHealthStatus: 'warning',
+          pausedAt: new Date(),
+        });
+        break;
+      }
+
+      if (campaign.mode === 'real' && !isInstanceConnectedLive(targetInst)) {
         await updateCampaignControlStateForUser(ownerUid, campaignId, {
           status: 'pausada',
           pauseReason: `Pausa automática: WhatsApp "${targetInst.name}" está desconectado. Reconecte e clique em Retomar.`,
@@ -377,18 +567,7 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         break;
       }
 
-      if (campaign.mode === 'real' && (targetInst.sentToday || 0) >= (targetInst.dailyLimit || 120)) {
-        await updateCampaignControlStateForUser(ownerUid, campaignId, {
-          status: 'pausada',
-          pauseReason: `Pausa automática: limite diário da instância "${targetInst.name}" atingido (${targetInst.sentToday}/${targetInst.dailyLimit}).`,
-          accountHealthStatus: 'warning',
-          pausedAt: new Date(),
-        });
-        break;
-      }
-
       // Render message using Library Templates (without unnecessarily repeating prior approach) or custom pool
-      const matchedLead = await findLeadByPhoneForUser(ownerUid, nextItem.phone);
       let chosenTemplateId = '';
       let chosenTemplateName = '';
       let chosenTemplateCategory = '';
@@ -408,6 +587,13 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         rawTemplateText = drawn.template;
       }
 
+      const matchedSiteProject =
+        (nextItem.leadId ? siteProjectByLeadId.get(nextItem.leadId) : undefined) ||
+        siteProjectByPhoneTail.get(sanitizePhoneDigits(nextItem.phone).slice(-8));
+      const sitePreviewUrl = matchedSiteProject
+        ? `${resolveServerBaseUrl()}/site-preview/${encodeURIComponent(matchedSiteProject.slug)}`
+        : '';
+
       const renderedBody = renderProspectingMessage(rawTemplateText, {
         name: matchedLead?.name || nextItem.leadName || nextItem.phone,
         company: matchedLead?.company || nextItem.leadName || '',
@@ -415,6 +601,7 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         city: matchedLead?.city || '',
         service: defaultServiceLabel,
         sellerName: ownerSellerName,
+        sitePreviewUrl,
       }).trim();
 
       if (!renderedBody || renderedBody.length < 2) {
@@ -428,15 +615,20 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
         continue;
       }
 
-      await updateCampaignQueueItem(nextItem.id, {
-        status: 'processing',
+      const nextAttempts = (nextItem.attempts || 0) + 1;
+      const itemIdempotencyKey = `camp_${campaign.id}_${nextItem.id}_a${nextAttempts}`;
+      const claimedItem = await claimCampaignQueueItem(nextItem.id, {
         instanceId: targetInst.id,
         templateId: chosenTemplateId,
         templateName: chosenTemplateName,
         templateCategory: chosenTemplateCategory,
         renderedBody,
-        attempts: (nextItem.attempts || 0) + 1,
+        attempts: nextAttempts,
+        idempotencyKey: itemIdempotencyKey,
       });
+      if (!claimedItem) {
+        continue;
+      }
 
       const minSec =
         campaign.mode === 'simulacao' ? 1 : Math.max(5, Number(campaign.minDelaySec) || 30);
@@ -451,67 +643,317 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
           ? minSec
           : Math.round(minSec + Math.random() * Math.max(0, maxSec - minSec));
 
-      // Dispatch strictly serialized per WhatsApp instance via mutex lock
+      // Dispatch strictly serialized per WhatsApp instance via shared mutex lock (with AI Agent)
       const sendOutcome = await runWithInstanceLock(targetInst.id, async () => {
-        if (campaign!.mode === 'simulacao') {
+        if (pausedCampaignSignals.has(campaignId)) {
+          return { ok: false, abortedByPause: true as const };
+        }
+        const latestCamp = await getCampaignByIdForUser(ownerUid, campaignId);
+        if (!latestCamp || latestCamp.status !== 'em_execucao') {
+          return { ok: false, abortedByPause: true as const };
+        }
+        if (latestCamp.mode === 'simulacao') {
           return { ok: true, messageId: `sim_${Date.now()}_${nextItem.position}` };
         }
+        const latestInst = (await getInstanceForUser(ownerUid, targetInst!.id)) || targetInst!;
+        if (latestInst.pausedManually) {
+          return {
+            ok: false,
+            error: `Conexão WhatsApp "${latestInst.name}" pausada manualmente.`,
+            classifiedError: {
+              category: 'disconnected' as const,
+              temporary: false,
+              triggersAutoPause: true,
+              requiresReconnect: false,
+              message: `Conexão WhatsApp "${latestInst.name}" pausada manualmente.`,
+            },
+          };
+        }
+        if (!isInstanceConnectedLive(latestInst)) {
+          return {
+            ok: false,
+            error: `WhatsApp "${latestInst.name}" desconectou durante a fila.`,
+            classifiedError: {
+              category: 'disconnected' as const,
+              temporary: false,
+              triggersAutoPause: true,
+              requiresReconnect: true,
+              message: `WhatsApp "${latestInst.name}" desconectou durante a fila.`,
+            },
+          };
+        }
         return await dispatchRealWhatsAppOnServer({
-          instance: targetInst!,
+          instance: latestInst,
           phone: nextItem.phone,
           message: renderedBody,
-          simulateTyping: Boolean(campaign!.simulateTyping),
+          simulateTyping: Boolean(latestCamp.simulateTyping),
         });
       });
 
-      if (sendOutcome.ok) {
-        const messageLog = await createMessageLogForUser(ownerUid, {
-          instanceId: targetInst.id,
-          leadId: nextItem.leadId || 'direct',
-          campaignId: campaign.id,
-          templateId: chosenTemplateId,
-          templateName: chosenTemplateName,
-          templateCategory: chosenTemplateCategory,
-          leadName: nextItem.leadName || nextItem.phone,
-          phone: nextItem.phone,
-          direction: 'outbound',
-          body: renderedBody,
-          status: 'sent',
-          externalId: sendOutcome.messageId || '',
-        }).catch(() => null);
+      if ('abortedByPause' in sendOutcome && sendOutcome.abortedByPause) {
+        await updateCampaignQueueItem(nextItem.id, {
+          status: 'pending',
+          attempts: nextItem.attempts || 0,
+        });
+        await recalculateCampaignCountersFromQueue(campaignId);
+        break;
+      }
+
+      const dispatchResult = sendOutcome as {
+        ok: boolean;
+        messageId?: string;
+        jid?: string;
+        error?: string;
+        classifiedError?: ClassifiedWhatsAppError;
+      };
+
+      let latestCounters: Awaited<ReturnType<typeof recalculateCampaignCountersFromQueue>> | null = null;
+      if (dispatchResult.ok) {
+        const externalId = dispatchResult.messageId || '';
+        const postSendOps: Promise<unknown>[] = [
+          createMessageLogForUser(ownerUid, {
+            instanceId: targetInst.id,
+            leadId: nextItem.leadId || 'direct',
+            campaignId: campaign.id,
+            templateId: chosenTemplateId,
+            templateName: chosenTemplateName,
+            templateCategory: chosenTemplateCategory,
+            leadName: nextItem.leadName || nextItem.phone,
+            phone: nextItem.phone,
+            direction: 'outbound',
+            body: renderedBody,
+            status: 'sent',
+            externalId,
+          }).catch(() => null),
+          updateCampaignQueueItem(nextItem.id, {
+            status: 'sent',
+            lastError: '',
+            rejectedReason: '',
+            externalMessageId: externalId,
+            intervalAppliedSec: plannedDelaySec,
+            processedAt: new Date(),
+          }),
+          updateCampaignControlStateForUser(ownerUid, campaignId, {
+            consecutiveFailures: 0,
+            accountHealthStatus: 'healthy',
+          }),
+        ];
 
         if (campaign.mode === 'real') {
-          await incrementInstanceSentToday(ownerUid, targetInst.id).catch(() => {});
+          postSendOps.push(incrementInstanceSentToday(ownerUid, targetInst.id).catch(() => {}));
           recentOutboundCampaignByPhone.set(`${ownerUid}:${nextItem.phone}`, {
             campaignId: campaign.id,
             ts: Date.now(),
           });
+          const jidDigits = dispatchResult.jid
+            ? sanitizePhoneDigits(extractPhoneFromJid(dispatchResult.jid))
+            : '';
+          if (jidDigits && jidDigits !== nextItem.phone) {
+            recentOutboundCampaignByPhone.set(`${ownerUid}:${jidDigits}`, {
+              campaignId: campaign.id,
+              ts: Date.now(),
+            });
+          }
+          if (
+            matchedSiteProject &&
+            (matchedSiteProject.status === 'rascunho' ||
+              matchedSiteProject.status === 'previa_gerada')
+          ) {
+            postSendOps.push(
+              updateSiteProjectForUser(ownerUid, matchedSiteProject.id, {
+                status: 'abordado',
+                campaignId: campaign.id,
+                instanceId: targetInst.id,
+              }).catch(() => null)
+            );
+          }
           if (nextItem.leadId && !nextItem.leadId.startsWith('direct')) {
-            await updateLeadStageForUser(
-              ownerUid,
-              nextItem.leadId,
-              matchedLead?.stage === 'novo' ? 'contatado' : matchedLead?.stage || 'contatado',
-              new Date().toISOString().slice(0, 40)
-            ).catch(() => {});
+            postSendOps.push(
+              updateLeadStageForUser(
+                ownerUid,
+                nextItem.leadId,
+                matchedLead?.stage === 'novo' ? 'contatado' : matchedLead?.stage || 'contatado',
+                new Date().toISOString().slice(0, 40)
+              ).catch(() => {})
+            );
+          }
+          if (
+            campaign.aiAgentEnabled &&
+            linkedAgent &&
+            existingSession?.status !== 'opted_out' &&
+            ownerProfile?.plan === 'escala'
+          ) {
+            postSendOps.push(
+              upsertLeadSessionForUser(ownerUid, {
+                leadId: nextItem.leadId || matchedLead?.id || 'direct',
+                phone: nextItem.phone,
+                leadName: matchedLead?.name || nextItem.leadName || nextItem.phone,
+                companyName: matchedLead?.company || nextItem.leadName || nextItem.phone,
+                businessSegment: matchedLead?.role || '',
+                campaignId: campaign.id,
+                campaignName: campaign.name,
+                agentId: linkedAgent.id,
+                agentName: linkedAgent.name,
+                instanceId: targetInst.id,
+                originTemplateId: chosenTemplateId,
+                originTemplateName: chosenTemplateName,
+                originTemplateBody: renderedBody,
+                status: 'active',
+                handoffAlertActive: false,
+                commercialStatus: 'Aguardando resposta (Agente IA ativo)',
+                lastError: '',
+              }).catch(() => {})
+            );
           }
         }
 
-        await updateCampaignQueueItem(nextItem.id, {
-          status: 'sent',
-          lastError: '',
-          externalMessageId: sendOutcome.messageId || messageLog?.externalId || '',
-          intervalAppliedSec: plannedDelaySec,
-          processedAt: new Date(),
-        });
-
-        await updateCampaignControlStateForUser(ownerUid, campaignId, {
-          consecutiveFailures: 0,
-          accountHealthStatus: 'healthy',
-        });
-        await recalculateCampaignCountersFromQueue(campaignId);
+        await Promise.all(postSendOps);
+        latestCounters = await recalculateCampaignCountersFromQueue(campaignId);
         processedInCurrentBatch += 1;
       } else {
-        const errText = sendOutcome.error || 'Falha ao enviar mensagem.';
+        const errText = dispatchResult.error || 'Falha ao enviar mensagem.';
+        const classified: ClassifiedWhatsAppError =
+          dispatchResult.classifiedError || classifyWhatsAppTransportError(errText);
+        const restriction = detectAccountRestrictionSignal(errText);
+
+        // 1. Destinatário inválido / sem conta no WhatsApp -> rejeitado pelo provedor
+        if (classified.category === 'invalid_recipient') {
+          await createMessageLogForUser(ownerUid, {
+            instanceId: targetInst.id,
+            leadId: nextItem.leadId || 'direct',
+            campaignId: campaign.id,
+            templateId: chosenTemplateId,
+            templateName: chosenTemplateName,
+            templateCategory: chosenTemplateCategory,
+            leadName: nextItem.leadName || nextItem.phone,
+            phone: nextItem.phone,
+            direction: 'outbound',
+            body: renderedBody,
+            status: 'rejected',
+            errorMessage: errText,
+          }).catch(() => {});
+
+          await updateCampaignQueueItem(nextItem.id, {
+            status: 'rejected',
+            rejectedReason: errText,
+            lastError: errText,
+            intervalAppliedSec: plannedDelaySec,
+            processedAt: new Date(),
+          });
+          await recalculateCampaignCountersFromQueue(campaignId);
+          continue;
+        }
+
+        // 2. Desconexão ou sessão deslogada -> preserva contato na fila como pending e pausa para reconexão
+        if (classified.category === 'auth_logged_out' || classified.category === 'disconnected') {
+          await createMessageLogForUser(ownerUid, {
+            instanceId: targetInst.id,
+            leadId: nextItem.leadId || 'direct',
+            campaignId: campaign.id,
+            templateId: chosenTemplateId,
+            templateName: chosenTemplateName,
+            templateCategory: chosenTemplateCategory,
+            leadName: nextItem.leadName || nextItem.phone,
+            phone: nextItem.phone,
+            direction: 'outbound',
+            body: renderedBody,
+            status: 'failed',
+            errorMessage: errText,
+          }).catch(() => {});
+
+          await updateCampaignQueueItem(nextItem.id, {
+            status: 'pending',
+            lastError: errText,
+            scheduledAfter: null,
+          });
+          if (classified.requiresReconnect) {
+            await updateInstanceForUser(ownerUid, targetInst.id, {
+              status: 'disconnected',
+              lastError: errText,
+            }).catch(() => {});
+          }
+          await evaluateAndApplyAutomaticProtection({
+            ownerUid,
+            instanceId: targetInst.id,
+            campaignId,
+            signalType: classified.category,
+            detail: errText,
+          }).catch(() => {});
+          await recalculateCampaignCountersFromQueue(campaignId);
+          await updateCampaignControlStateForUser(ownerUid, campaignId, {
+            status: 'pausada',
+            consecutiveFailures: (campaign.consecutiveFailures || 0) + 1,
+            accountHealthStatus: classified.category === 'auth_logged_out' ? 'restricted' : 'warning',
+            pauseReason: `Pausa automática: WhatsApp "${targetInst.name}" desconectado ou sem autorização (${errText.slice(0, 180)}). Reconecte antes de retomar.`,
+            pausedAt: new Date(),
+          });
+          break;
+        }
+
+        // 3. Restrição real, spam ou rate limit retornado pelo provedor/WhatsApp -> registra rejeição e pausa
+        if (classified.category === 'rate_limited' || restriction.restricted) {
+          await createMessageLogForUser(ownerUid, {
+            instanceId: targetInst.id,
+            leadId: nextItem.leadId || 'direct',
+            campaignId: campaign.id,
+            templateId: chosenTemplateId,
+            templateName: chosenTemplateName,
+            templateCategory: chosenTemplateCategory,
+            leadName: nextItem.leadName || nextItem.phone,
+            phone: nextItem.phone,
+            direction: 'outbound',
+            body: renderedBody,
+            status: 'rejected',
+            errorMessage: errText,
+          }).catch(() => {});
+
+          await updateCampaignQueueItem(nextItem.id, {
+            status: 'rejected',
+            rejectedReason: errText,
+            lastError: errText,
+            intervalAppliedSec: plannedDelaySec,
+            processedAt: new Date(),
+          });
+          await updateInstanceForUser(ownerUid, targetInst.id, {
+            restrictionReason: errText,
+            lastError: errText,
+          }).catch(() => {});
+          await evaluateAndApplyAutomaticProtection({
+            ownerUid,
+            instanceId: targetInst.id,
+            campaignId,
+            signalType: classified.category === 'rate_limited' ? 'rate_limited' : 'restriction_or_spam',
+            detail: errText,
+          }).catch(() => {});
+          await recalculateCampaignCountersFromQueue(campaignId);
+          await updateCampaignControlStateForUser(ownerUid, campaignId, {
+            status: 'pausada',
+            consecutiveFailures: (campaign.consecutiveFailures || 0) + 1,
+            accountHealthStatus: 'restricted',
+            pauseReason: `Pausa de proteção: o provedor/WhatsApp retornou restrição ou limite técnico (${errText.slice(0, 180)}).`,
+            pausedAt: new Date(),
+          });
+          break;
+        }
+
+        // 4. Falha transitória (timeout / rede) -> retentativa controlada com backoff exponencial (até 3 tentativas)
+        if (classified.temporary && nextAttempts < 3) {
+          const backoffMs = computeExponentialBackoffMs(nextAttempts, 3000, 30000);
+          await updateCampaignQueueItem(nextItem.id, {
+            status: 'pending',
+            lastError: `Tentativa ${nextAttempts}/3 falhou (${errText.slice(0, 180)}). Nova tentativa agendada.`,
+            scheduledAfter: new Date(Date.now() + backoffMs),
+          });
+          await recalculateCampaignCountersFromQueue(campaignId);
+          const shouldContinueAfterRetryQueue = await sleepInterruptibleForCampaign(
+            campaignId,
+            Math.min(5000, backoffMs)
+          );
+          if (!shouldContinueAfterRetryQueue) break;
+          continue;
+        }
+
+        // 5. Falha definitiva após tentativas
         await createMessageLogForUser(ownerUid, {
           instanceId: targetInst.id,
           leadId: nextItem.leadId || 'direct',
@@ -536,20 +978,14 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
 
         const nextConsecutiveFailures = (campaign.consecutiveFailures || 0) + 1;
         const refreshed = await recalculateCampaignCountersFromQueue(campaignId);
-        const totalTried = (refreshed?.sentCount || 0) + (refreshed?.failedCount || 0);
-        const failureRate = totalTried > 0 ? (refreshed?.failedCount || 0) / totalTried : 0;
-        const restriction = detectAccountRestrictionSignal(errText);
-
-        if (restriction.restricted) {
-          await updateCampaignControlStateForUser(ownerUid, campaignId, {
-            status: 'pausada',
-            consecutiveFailures: nextConsecutiveFailures,
-            accountHealthStatus: 'restricted',
-            pauseReason: `Pausa automática de proteção: ${restriction.reason}.`,
-            pausedAt: new Date(),
-          });
-          break;
-        }
+        const totalTried =
+          (refreshed?.sentCount || 0) +
+          (refreshed?.failedCount || 0) +
+          (refreshed?.rejectedCount || 0);
+        const failureRate =
+          totalTried > 0
+            ? ((refreshed?.failedCount || 0) + (refreshed?.rejectedCount || 0)) / totalTried
+            : 0;
 
         if (nextConsecutiveFailures >= 3 || (totalTried >= 5 && failureRate >= 0.4)) {
           await updateCampaignControlStateForUser(ownerUid, campaignId, {
@@ -571,8 +1007,18 @@ async function runControlledCampaignWorker(ownerUid: string, campaignId: string)
       }
 
       // Check if more pending items exist before waiting
+      if (latestCounters && latestCounters.pendingCount === 0) {
+        await updateCampaignControlStateForUser(ownerUid, campaignId, {
+          status: 'concluida',
+          pauseReason: '',
+          pendingCount: 0,
+          completedAt: new Date(),
+        });
+        break;
+      }
       const remainingItem = await getNextPendingQueueItem(campaignId);
-      if (!remainingItem) {
+      const pendingRetryMs = remainingItem ? null : await getNextRetryWakeupMs(campaignId);
+      if (!remainingItem && pendingRetryMs === null) {
         await recalculateCampaignCountersFromQueue(campaignId);
         await updateCampaignControlStateForUser(ownerUid, campaignId, {
           status: 'concluida',
@@ -751,12 +1197,7 @@ async function generateGeminiContentResilient(
 }
 
 function sanitizePhoneDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (!digits) return '';
-  if ((digits.length === 10 || digits.length === 11) && !digits.startsWith('55')) {
-    return `55${digits}`;
-  }
-  return digits;
+  return normalizePhoneBR(raw);
 }
 
 function buildBrazilianPhoneVariants(cleanPhone: string): string[] {
@@ -949,7 +1390,10 @@ async function resolveWhatsAppTargetJid(params: {
 
   const variants = buildBrazilianPhoneVariants(workingPhone);
   try {
-    const lookups = await socket.onWhatsApp(...variants.map((v) => `${v}@s.whatsapp.net`));
+    const lookups = await Promise.race([
+      socket.onWhatsApp(...variants.map((v) => `${v}@s.whatsapp.net`)),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 8000)),
+    ]);
     if (Array.isArray(lookups) && lookups.length > 0) {
       const valid = lookups.find((entry) => entry?.exists && entry?.jid);
       if (valid?.jid) {
@@ -1003,74 +1447,148 @@ async function dispatchRealWhatsAppOnServer(params: {
     gatewayUrl: string;
     gatewayApiKey: string;
     gatewayInstanceName: string;
+    accessTokenEncrypted?: string;
   };
   phone: string;
   replyJid?: string;
   message: string;
   simulateTyping?: boolean;
-}): Promise<{ ok: boolean; messageId?: string; jid?: string; error?: string }> {
-  const cleanPhone = sanitizePhoneDigits(params.phone);
-  const mappedReplyJid =
-    params.replyJid || phoneToReplyJid.get(`${params.instance.id}:${cleanPhone}`);
+}): Promise<{
+  ok: boolean;
+  messageId?: string;
+  jid?: string;
+  error?: string;
+  classifiedError?: ClassifiedWhatsAppError;
+}> {
+  try {
+    const cleanPhone = sanitizePhoneDigits(params.phone);
+    const mappedReplyJid =
+      params.replyJid || phoneToReplyJid.get(`${params.instance.id}:${cleanPhone}`);
 
-  if (cleanPhone.length < 10 && !mappedReplyJid) {
-    return { ok: false, error: 'Número inválido para envio.' };
-  }
-
-  if (params.instance.engine === 'baileys_native') {
-    const session = baileysSessions.get(params.instance.id);
-    if (!session || session.status !== 'connected' || !session.socket) {
-      return { ok: false, error: 'Instância WhatsApp (Baileys) não está conectada no servidor.' };
+    if (cleanPhone.length < 10 && !mappedReplyJid) {
+      return {
+        ok: false,
+        error: 'Número inválido para envio.',
+        classifiedError: {
+          category: 'invalid_recipient',
+          temporary: false,
+          triggersAutoPause: false,
+          requiresReconnect: false,
+          message: 'Número inválido para envio.',
+        },
+      };
     }
 
-    const resolved = await resolveWhatsAppTargetJid({
-      socket: session.socket,
-      instanceId: params.instance.id,
-      cleanPhone,
-      explicitReplyJid: mappedReplyJid,
-    });
-    if (!resolved.ok) {
-      return { ok: false, error: resolved.error };
-    }
-
-    const { targetJid, resolvedPhone } = resolved;
-
-    if (params.simulateTyping !== false) {
-      try {
-        await session.socket.sendPresenceUpdate('composing', targetJid);
-        const typingMs = Math.min(2600, Math.max(800, params.message.length * 20));
-        await new Promise((r) => setTimeout(r, typingMs));
-        await session.socket.sendPresenceUpdate('paused', targetJid);
-      } catch {
-        // best effort
+    if (params.instance.engine === 'baileys_native') {
+      const session = baileysSessions.get(params.instance.id);
+      if (!session || session.status !== 'connected' || !session.socket) {
+        const msg = 'Instância WhatsApp (Baileys) não está conectada no servidor.';
+        return {
+          ok: false,
+          error: msg,
+          classifiedError: classifyWhatsAppTransportError(msg),
+        };
       }
+
+      const resolved = await resolveWhatsAppTargetJid({
+        socket: session.socket,
+        instanceId: params.instance.id,
+        cleanPhone,
+        explicitReplyJid: mappedReplyJid,
+      });
+      if (!resolved.ok) {
+        return {
+          ok: false,
+          error: resolved.error,
+          classifiedError: {
+            category: 'invalid_recipient',
+            temporary: false,
+            triggersAutoPause: false,
+            requiresReconnect: false,
+            message: resolved.error,
+          },
+        };
+      }
+
+      const { targetJid, resolvedPhone } = resolved;
+
+      if (params.simulateTyping !== false) {
+        try {
+          await session.socket.sendPresenceUpdate('composing', targetJid);
+          const typingMs = Math.min(2600, Math.max(800, params.message.length * 20));
+          await new Promise((r) => setTimeout(r, typingMs));
+          await session.socket.sendPresenceUpdate('paused', targetJid);
+        } catch {
+          // best effort
+        }
+      }
+
+      const sent = await Promise.race([
+        session.socket.sendMessage(targetJid, { text: params.message.trim() }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Tempo limite excedido ao enviar pelo WhatsApp (timeout).')), 20_000)
+        ),
+      ]);
+      if (!sent || !sent.key?.id) {
+        const msg = 'WhatsApp não confirmou o envio da mensagem.';
+        return {
+          ok: false,
+          error: msg,
+          classifiedError: classifyWhatsAppTransportError(msg),
+        };
+      }
+      if (sent.message && session.recentMessages) {
+        if (session.recentMessages.size >= 400) {
+          const oldestKey = session.recentMessages.keys().next().value;
+          if (oldestKey) session.recentMessages.delete(oldestKey);
+        }
+        session.recentMessages.set(sent.key.id, sent.message);
+      }
+
+      phoneToReplyJid.set(`${params.instance.id}:${resolvedPhone}`, targetJid);
+      if (targetJid.endsWith('@s.whatsapp.net')) {
+        cachePhoneToLidMapping(session.socket, targetJid, resolvedPhone).catch(() => {});
+      }
+      return { ok: true, messageId: sent.key.id, jid: targetJid };
     }
 
-    const sent = await session.socket.sendMessage(targetJid, { text: params.message.trim() });
-    if (!sent || !sent.key?.id) {
-      return { ok: false, error: 'WhatsApp não confirmou o envio da mensagem.' };
+    if (!params.instance.gatewayUrl || !params.instance.gatewayInstanceName) {
+      return {
+        ok: false,
+        error: 'Gateway externo não configurado.',
+        classifiedError: {
+          category: 'disconnected',
+          temporary: false,
+          triggersAutoPause: true,
+          requiresReconnect: true,
+          message: 'Gateway externo não configurado.',
+        },
+      };
     }
 
-    phoneToReplyJid.set(`${params.instance.id}:${resolvedPhone}`, targetJid);
-    if (targetJid.endsWith('@s.whatsapp.net')) {
-      cachePhoneToLidMapping(session.socket, targetJid, resolvedPhone).catch(() => {});
-    }
-    return { ok: true, messageId: sent.key.id, jid: targetJid };
+    const resolvedGatewayKey =
+      params.instance.gatewayApiKey ||
+      (params.instance.accessTokenEncrypted
+        ? getDecryptedInstanceSecrets(params.instance as never).accessToken
+        : '');
+
+    const extRes = await sendViaExternalGateway({
+      engine: params.instance.engine as EngineType,
+      gatewayUrl: params.instance.gatewayUrl,
+      gatewayApiKey: resolvedGatewayKey,
+      gatewayInstanceName: params.instance.gatewayInstanceName,
+      phone: cleanPhone,
+      message: params.message.trim(),
+    });
+    return { ok: true, messageId: extRes.messageId };
+  } catch (err) {
+    const classifiedError = classifyWhatsAppTransportError(err);
+    return {
+      ok: false,
+      error: classifiedError.message,
+      classifiedError,
+    };
   }
-
-  if (!params.instance.gatewayUrl || !params.instance.gatewayInstanceName) {
-    return { ok: false, error: 'Gateway externo não configurado.' };
-  }
-
-  const extRes = await sendViaExternalGateway({
-    engine: params.instance.engine as EngineType,
-    gatewayUrl: params.instance.gatewayUrl,
-    gatewayApiKey: params.instance.gatewayApiKey || '',
-    gatewayInstanceName: params.instance.gatewayInstanceName,
-    phone: cleanPhone,
-    message: params.message.trim(),
-  });
-  return { ok: true, messageId: extRes.messageId };
 }
 
 function containsPriceLeak(text: string): boolean {
@@ -1080,32 +1598,322 @@ function containsPriceLeak(text: string): boolean {
   );
 }
 
-function buildCloserDeSitesSystemPrompt(params: {
+function detectInterestOrBudgetInquiry(text?: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return (
+    /\b(quanto\s+custa|quanto\s+fica|quanto\s+[eé]|qual\s+(o\s+)?valor|quais\s+(os\s+)?valores|me\s+passa\s+(o\s+)?(valor|pre[cç]o|or[cç]amento)|or[cç]amento|orcamento|tabela\s+de\s+pre[cç]os?|pre[cç]os?|valores|investimento|mensalidade|quanto\s+cobram|valor\s+do\s+projeto|manda\s+(a\s+)?proposta|quero\s+(um\s+)?or[cç]amento|tenho\s+interesse|me\s+interessei|gostei\s+da\s+ideia|quero\s+contratar|quero\s+fechar|vamos\s+fechar|como\s+fa[cç]o\s+para\s+contratar|aceita\s+(pix|cart[aã]o|boleto)|parcela(mento|m)?)\b/i.test(
+      lower
+    ) ||
+    /\b(pre[cç]o|valor)\b\s*\?/i.test(lower)
+  );
+}
+
+interface AgentBehaviorConfig {
+  responseLength: 'ultra_curto' | 'curto' | 'equilibrado' | 'detalhado';
+  maxReplyChars: number;
+  maxSentences: number;
+  maxQuestionsPerReply: number;
+  toneOfVoice: 'informal_whatsapp' | 'consultivo_direto' | 'formal_corporativo';
+  useEmojis: boolean;
+  responseDelayMinSec: number;
+  responseDelayMaxSec: number;
+  debounceSeconds: number;
+  simulateTyping: boolean;
+  autoReplyMode: 'all_assigned' | 'only_business_hours' | 'draft_only';
+  businessHoursStart: number;
+  businessHoursEnd: number;
+}
+
+function clampServerInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function resolveAgentBehaviorConfig(agent?: Partial<{
+  responseLength: string | null;
+  maxReplyChars: number | null;
+  maxSentences: number | null;
+  maxQuestionsPerReply: number | null;
+  toneOfVoice: string | null;
+  useEmojis: boolean | null;
+  responseDelayMinSec: number | null;
+  responseDelayMaxSec: number | null;
+  debounceSeconds: number | null;
+  simulateTyping: boolean | null;
+  autoReplyMode: string | null;
+  businessHoursStart: number | null;
+  businessHoursEnd: number | null;
+}> | null): AgentBehaviorConfig {
+  const responseLength =
+    agent?.responseLength === 'ultra_curto' ||
+    agent?.responseLength === 'curto' ||
+    agent?.responseLength === 'equilibrado' ||
+    agent?.responseLength === 'detalhado'
+      ? agent.responseLength
+      : 'curto';
+
+  const defaultCharsByLength =
+    responseLength === 'ultra_curto'
+      ? 140
+      : responseLength === 'curto'
+        ? 220
+        : responseLength === 'equilibrado'
+          ? 340
+          : 520;
+
+  const defaultSentencesByLength =
+    responseLength === 'ultra_curto'
+      ? 1
+      : responseLength === 'curto'
+        ? 2
+        : responseLength === 'equilibrado'
+          ? 3
+          : 4;
+
+  const toneOfVoice =
+    agent?.toneOfVoice === 'informal_whatsapp' ||
+    agent?.toneOfVoice === 'consultivo_direto' ||
+    agent?.toneOfVoice === 'formal_corporativo'
+      ? agent.toneOfVoice
+      : 'consultivo_direto';
+
+  const autoReplyMode =
+    agent?.autoReplyMode === 'all_assigned' ||
+    agent?.autoReplyMode === 'only_business_hours' ||
+    agent?.autoReplyMode === 'draft_only'
+      ? agent.autoReplyMode
+      : 'all_assigned';
+
+  const minSec = clampServerInt(agent?.responseDelayMinSec, 0, 180, 4);
+  const maxSec = Math.max(minSec, clampServerInt(agent?.responseDelayMaxSec, 0, 300, 10));
+
+  return {
+    responseLength,
+    maxReplyChars: clampServerInt(agent?.maxReplyChars, 80, 600, defaultCharsByLength),
+    maxSentences: clampServerInt(agent?.maxSentences, 1, 5, defaultSentencesByLength),
+    maxQuestionsPerReply: clampServerInt(agent?.maxQuestionsPerReply, 0, 1, 1),
+    toneOfVoice,
+    useEmojis: Boolean(agent?.useEmojis),
+    responseDelayMinSec: minSec,
+    responseDelayMaxSec: maxSec,
+    debounceSeconds: clampServerInt(agent?.debounceSeconds, 0, 60, 6),
+    simulateTyping: agent?.simulateTyping !== false,
+    autoReplyMode,
+    businessHoursStart: clampServerInt(agent?.businessHoursStart, 0, 23, 8),
+    businessHoursEnd: clampServerInt(agent?.businessHoursEnd, 1, 24, 19),
+  };
+}
+
+function isWithinSaoPauloHours(startHour: number, endHour: number): boolean {
+  try {
+    const hourStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Sao_Paulo',
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date());
+    const currentHour = Number(hourStr) % 24;
+    if (startHour === endHour) return true;
+    if (startHour < endHour) {
+      return currentHour >= startHour && currentHour < endHour;
+    }
+    return currentHour >= startHour || currentHour < endHour;
+  } catch {
+    return true;
+  }
+}
+
+function buildWhatsAppStyleBlock(behavior: AgentBehaviorConfig): string {
+  const lengthLabel =
+    behavior.responseLength === 'ultra_curto'
+      ? 'Ultra curto (1 frase direta, sem rodeios)'
+      : behavior.responseLength === 'curto'
+        ? 'Curto estilo WhatsApp (1 a 2 frases objetivas)'
+        : behavior.responseLength === 'equilibrado'
+          ? 'Equilibrado (2 a 3 frases objetivas)'
+          : 'Detalhado e claro (até 4 frases curtas)';
+
+  const toneInstruction =
+    behavior.toneOfVoice === 'informal_whatsapp'
+      ? 'Informal, leve e próximo, como um humano conversando rápido no WhatsApp (sem parecer roteiro).'
+      : behavior.toneOfVoice === 'formal_corporativo'
+        ? 'Formal, respeitoso e corporativo, mantendo clareza e objetividade.'
+        : 'Consultivo e direto: educado, confiante, humano e focado no próximo passo sem enrolação.';
+
+  return `REGRAS RÍGIDAS DE ESTILO, TAMANHO E TOM (OBRIGATÓRIO):
+- LIMITE MÁXIMO ABSOLUTO: escreva no máximo ${behavior.maxReplyChars} caracteres e no máximo ${behavior.maxSentences} frase(s) curta(s) (modo: ${lengthLabel}).
+- PROIBIDO TEXTÃO: Nunca envie parágrafos longos, listas com marcadores (-, •, 1.), negrito excessivo (**) ou blocos explicativos longos.
+- Responda em português do Brasil natural de WhatsApp, sem repetir saudações ("Oi, tudo bem?") se a conversa já estiver em andamento.
+- TOM DE VOZ: ${toneInstruction}
+- PERGUNTAS: ${behavior.maxQuestionsPerReply === 0 ? 'Não faça perguntas ao final; responda de forma afirmativa e objetiva.' : 'Faça no máximo 1 pergunta curta e direta no final.'}
+- EMOJIS: ${behavior.useEmojis ? 'Se combinar, use no máximo 1 emoji discreto.' : 'PROIBIDO usar emojis.'}`;
+}
+
+function enforceWhatsAppConciseness(rawText: string, behavior: AgentBehaviorConfig): string {
+  let text = (rawText || '').trim();
+  if (!text) return '';
+
+  // Clean markdown clutter that looks robotic in WhatsApp
+  text = text
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/^\s*[-•*]\s+/gm, '')
+    .replace(/^\s*\d+\.\s+/gm, '');
+
+  if (!behavior.useEmojis) {
+    text = text.replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '');
+  }
+
+  text = text
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/\n+/g, ' ')
+    .trim();
+
+  // Enforce sentence limit strictly so the agent stops sending walls of text
+  const splitSentences = (input: string) =>
+    input
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const sentences = splitSentences(text);
+  if (sentences.length > behavior.maxSentences) {
+    const sliced = sentences.slice(0, behavior.maxSentences).join(' ').trim();
+    if (sliced.length >= 20) {
+      text = sliced;
+    }
+  }
+
+  // Enforce question limit when set to 0
+  if (behavior.maxQuestionsPerReply === 0 && text.includes('?')) {
+    const nonQuestionSentences = splitSentences(text).filter((s) => !s.endsWith('?'));
+    if (nonQuestionSentences.length > 0 && nonQuestionSentences.join(' ').length >= 20) {
+      text = nonQuestionSentences.join(' ');
+    }
+  }
+
+  // Hard character cap with clean sentence/word boundary preservation
+  if (text.length > behavior.maxReplyChars) {
+    const candidate = text.slice(0, behavior.maxReplyChars).trim();
+    const lastSentenceEnd = Math.max(
+      candidate.lastIndexOf('. '),
+      candidate.lastIndexOf('! '),
+      candidate.lastIndexOf('? '),
+      candidate.endsWith('.') || candidate.endsWith('!') || candidate.endsWith('?')
+        ? candidate.length - 1
+        : -1
+    );
+    if (lastSentenceEnd >= Math.floor(behavior.maxReplyChars * 0.45)) {
+      text = candidate.slice(0, lastSentenceEnd + 1).trim();
+    } else {
+      const lastSpace = candidate.lastIndexOf(' ');
+      const cut = lastSpace >= Math.floor(behavior.maxReplyChars * 0.5)
+        ? candidate.slice(0, lastSpace).trim()
+        : candidate;
+      text = /[.!?]$/.test(cut) ? cut : `${cut.replace(/[,:;–—-]+$/, '')}.`;
+    }
+  }
+
+  return text.trim();
+}
+
+function getAgentCategoryInstruction(category: string | undefined): {
+  roleTitle: string;
+  missionRule: string;
+} {
+  switch (category) {
+    case 'qualificacao_sdr':
+      return {
+        roleTitle: 'ESPECIALISTA EM QUALIFICAÇÃO & PRÉ-VENDA (SDR)',
+        missionRule:
+          'Sua prioridade é qualificar o cliente com perguntas curtas e inteligentes (necessidade, urgência, perfil e momento de compra), gerar valor e encaminhar/preparar para o fechamento.',
+      };
+    case 'agendamento':
+      return {
+        roleTitle: 'ESPECIALISTA EM AGENDAMENTO & ATENDIMENTO',
+        missionRule:
+          'Sua prioridade é responder dúvidas essenciais de forma objetiva e conduzir o cliente para marcar uma data, horário, avaliação, consulta, visita ou reunião.',
+      };
+    case 'atendimento_suporte':
+      return {
+        roleTitle: 'ATENDENTE DE SUPORTE / SAC & DÚVIDAS',
+        missionRule:
+          'Sua prioridade é ajudar o cliente com clareza, empatia e precisão usando exclusivamente a Base de Conhecimento treinada (funcionamento, prazos, garantia, entregas, trocas ou suporte). Só acione humano se o caso exigir verificação interna.',
+      };
+    case 'pos_venda_retencao':
+      return {
+        roleTitle: 'ESPECIALISTA EM PÓS-VENDA, RETENÇÃO & UPSELL',
+        missionRule:
+          'Sua prioridade é garantir boa experiência após a compra, resolver eventuais atritos, incentivar continuidade/renovação e sugerir upgrades ou recompras quando fizer sentido.',
+      };
+    case 'cobranca_recuperacao':
+      return {
+        roleTitle: 'ESPECIALISTA EM RECUPERAÇÃO DE VENDAS & PENDÊNCIAS',
+        missionRule:
+          'Sua prioridade é retomar contatos, orçamentos parados, carrinhos abandonados ou pagamentos pendentes com educação e praticidade, descobrindo o motivo da pausa e facilitando a conclusão.',
+      };
+    case 'custom':
+      return {
+        roleTitle: 'AGENTE TREINADO SOB MEDIDA',
+        missionRule:
+          'Execute rigorosamente a missão, o estilo e os objetivos definidos no treinamento abaixo.',
+      };
+    case 'vendas_diretas':
+    default:
+      return {
+        roleTitle: 'CONSULTOR COMERCIAL & VENDEDOR (CLOSER)',
+        missionRule:
+          'Sua prioridade é entender o que o cliente procura, recomendar a melhor opção do catálogo treinado, contornar objeções com segurança e conduzir até o fechamento/pedido/link.',
+      };
+  }
+}
+
+function buildUniversalAgentSystemPrompt(params: {
   agentName: string;
   companyName: string;
+  agentCategory?: string;
+  businessNiche?: string;
+  targetAudience?: string;
   specialty: string;
   pricingCatalog: string;
+  knowledgeBase?: string;
+  objectionPlaybook?: string;
+  closingGoal?: string;
+  forbiddenTopics?: string;
+  pricePolicyMode?: string;
   systemGuidelines: string;
+  behavior: AgentBehaviorConfig;
   leadConfig: Awaited<ReturnType<typeof getLeadAiConfigForUser>>;
   activeAuthorization: string;
+  hasExplicitLeadPriceOverride: boolean;
   canPresentConfiguredPrice: boolean;
   hasHumanHistory: boolean;
 }): string {
   const cfg = params.leadConfig;
   const strategy = cfg.closingStrategy;
-  const priceRuleBlock = params.canPresentConfiguredPrice
-    ? `MODO DE PREÇO LIBERADO PARA ESTE LEAD:
+  const roleMeta = getAgentCategoryInstruction(params.agentCategory);
+  const priceRuleBlock = params.hasExplicitLeadPriceOverride
+    ? `MODO DE PREÇO LIBERADO PARA ESTE LEAD (REGRA INDIVIDUAL):
 - Você ESTÁ autorizado a apresentar EXCLUSIVAMENTE o valor e as condições abaixo quando o cliente perguntar ou demonstrar interesse:
-  • Serviço configurado: ${cfg.interestedService || 'Site Profissional'}
+  • Produto/Serviço configurado: ${cfg.interestedService || params.specialty || 'Solução principal'}
   • Valor padrão configurado: R$ ${cfg.standardPrice.toFixed(2)}
   • Orçamento autorizado: R$ ${cfg.minAuthorizedBudget > 0 ? cfg.minAuthorizedBudget.toFixed(2) : cfg.standardPrice.toFixed(2)} até R$ ${cfg.maxAuthorizedBudget > 0 ? cfg.maxAuthorizedBudget.toFixed(2) : cfg.standardPrice.toFixed(2)}
   • Negociação permitida pelo agente: ${cfg.allowNegotiation ? 'SIM' : 'NÃO'}
   • Desconto máximo autorizado: ${cfg.maxDiscountPercent}% (${cfg.requireHumanApprovalForDiscount ? 'EXIGE aprovação humana antes de conceder desconto' : 'pode aplicar até este teto se o cliente pedir'})
   • Condições de pagamento autorizadas: ${cfg.authorizedPaymentTerms || 'PIX ou Cartão'}
-  • Limite de parcelamento: ${cfg.installmentLimit || 'Até 3x sem juros'}
+  • Limite de parcelamento: ${cfg.installmentLimit || 'Conforme catálogo'}
 ${cfg.commercialNotes ? `  • Observações comerciais do lead: ${cfg.commercialNotes}` : ''}
 - NUNCA ultrapasse os limites configurados acima (preço mínimo, desconto máximo, parcelamento ou forma de pagamento). Se o cliente pedir algo fora desses limites, NÃO prometa e gere um aviso (needsAuthorization = true).`
-    : `MODO DE PREÇO BLOQUEADO (AVISO ANTES DE INFORMAR PREÇO):
+    : params.canPresentConfiguredPrice
+      ? `MODO DE PREÇO LIBERADO (VENDA DIRETA PELO CATÁLOGO TREINADO):
+- Você ESTÁ autorizado a informar preços, planos, formas de pagamento, frete/prazos e condições que constem explicitamente no CATÁLOGO / OFERTAS e na BASE DE CONHECIMENTO deste agente.
+- Responda com segurança e conduza para o fechamento (pedido, link, PIX ou agendamento).
+- Só gere aviso humano (needsAuthorization = true) se o cliente pedir um desconto não autorizado no treinamento, condição fora do padrão, pedido corporativo sob medida ou pedir explicitamente para falar com um atendente humano.`
+      : `MODO DE PREÇO BLOQUEADO (AVISO ANTES DE INFORMAR PREÇO):
 - PROIBIÇÃO ABSOLUTA DE PREÇOS: NUNCA fale preço, valor, faixa de preço, orçamento em R$, parcelamento ou condições financeiras para este lead — NEM MESMO se o cliente perguntar diretamente "quanto custa?", "qual o valor?", "me passa o preço" ou "qual o orçamento?".
 - Assim que o cliente perguntar preço/orçamento, demonstrar interesse real em contratar, pedir proposta personalizada, desconto ou condições de pagamento, você DEVE gerar um aviso (needsAuthorization = true) para o responsável autorizar ou assumir.`;
 
@@ -1117,20 +1925,24 @@ ${cfg.commercialNotes ? `  • Observações comerciais do lead: ${cfg.commercia
     ? `\nCONTINUIDADE APÓS ATENDIMENTO HUMANO:\n- O responsável humano já interagiu nesta conversa anteriormente. Leia TODO o histórico abaixo.\n- NUNCA repita perguntas, explicações ou ofertas que o atendente humano já respondeu.\n- Retome com naturalidade do exato ponto em que a conversa parou.`
     : '';
 
-  return `Você é ${params.agentName}, um consultor comercial da ${params.companyName}, especialista na venda consultiva e qualificação de clientes para ${cfg.interestedService || 'sites profissionais'}.
+  return `Você é ${params.agentName}, atuando como ${roleMeta.roleTitle} na empresa ${params.companyName}.
+CLASSIFICAÇÃO & MISSÃO PRINCIPAL:
+- Nicho / Segmento de atuação: ${params.businessNiche || 'Produtos e Serviços em Geral'}
+- Especialidade: ${params.specialty}
+${params.targetAudience ? `- Público-alvo ideal: ${params.targetAudience}` : ''}
+- Objetivo da conversa: ${params.closingGoal || roleMeta.missionRule}
+- Regra de papel: ${roleMeta.missionRule}
 
-ESPECIALIDADE:
-${params.specialty}
-
-REFERÊNCIA INTERNA DE ESCOPOS (USO EXCLUSIVO PARA COMPREENDER SERVIÇOS — OBEDEÇA SEMPRE OS LIMITES DO LEAD ABAIXO):
+CATÁLOGO DE PRODUTOS / SERVIÇOS, PLANOS E CONDIÇÕES TREINADAS:
 ${params.pricingCatalog}
-
-DIRETRIZES DE ATENDIMENTO CONSULTIVO:
-${params.systemGuidelines}
+${params.knowledgeBase ? `\nBASE DE CONHECIMENTO DA EMPRESA (PRAZOS, ENTREGA, GARANTIA, FUNCIONAMENTO E REGRAS):\n${params.knowledgeBase}` : ''}
+${params.objectionPlaybook ? `\nTREINAMENTO DE OBJEÇÕES & PERGUNTAS FREQUENTES (SIGA ESTAS RESPOSTAS):\n${params.objectionPlaybook}` : ''}
+${params.systemGuidelines ? `\nDIRETRIZES COMPLEMENTARES DE ATENDIMENTO:\n${params.systemGuidelines}` : ''}
+${params.forbiddenTopics ? `\nPROIBIÇÕES ESPECÍFICAS DESTE AGENTE (NUNCA DIGA OU FAÇA):\n${params.forbiddenTopics}` : ''}
 
 ${priceRuleBlock}${authBlock}${humanMemoryBlock}
 
-REGRAS DE FECHAMENTO POR SITUAÇÃO (CONFIGURADAS PARA ESTE LEAD):
+REGRAS DE CONDUÇÃO POR SITUAÇÃO (CONFIGURADAS PARA ESTE LEAD):
 - Situação A (Interesse sem fechamento imediato): ${strategy.situationAInterest}
 - Situação B (Pergunta de preço): ${strategy.situationBPriceInquiry}
 - Situação C (Pedido de desconto): ${strategy.situationCDiscountRequest}
@@ -1140,7 +1952,7 @@ REGRAS DE FECHAMENTO POR SITUAÇÃO (CONFIGURADAS PARA ESTE LEAD):
 - Situação G (Objeção complexa): ${strategy.situationGComplexObjection}
 
 INTELIGÊNCIA DE OPORTUNIDADES E ESTADOS COMERCIAIS:
-- NÃO classifique uma resposta simples ou saudação ("oi", "bom dia", "quem é?", "sim") como interesse real de contratação! Saudação inicial = "conversa_iniciada".
+- NÃO classifique uma resposta simples ou saudação ("oi", "bom dia", "quem é?", "sim") como interesse real de compra! Saudação inicial = "conversa_iniciada".
 - Use EXATAMENTE um dos 12 estados em commercialState:
   1. primeiro_contato
   2. conversa_iniciada
@@ -1156,25 +1968,27 @@ INTELIGÊNCIA DE OPORTUNIDADES E ESTADOS COMERCIAIS:
   12. atendimento_humano
 
 QUANDO GERAR AVISO DE AUTORIZAÇÃO / INTERVENÇÃO HUMANA (needsAuthorization = true):
-Gere aviso SEMPRE que identificar qualquer uma destas situações:
-- real_interest: Cliente demonstrou interesse real em contratar (ou pediu preço quando modo de preço está bloqueado).
-- special_payment: Cliente perguntou sobre condições especiais de pagamento fora das autorizadas.
-- discount_request: Cliente solicitou desconto ou negociação de valores (quando exige aprovação humana ou ultrapassa o teto).
-- ready_to_close_condition: Cliente está pronto para fechar, mas precisa de condição específica.
-- custom_proposal: Cliente solicitou uma proposta personalizada.
-- human_approval_needed: Cliente apresentou uma necessidade que exige aprovação humana.
+Gere aviso SOMENTE quando acontecer uma destas situações:
+- real_interest: Cliente demonstrou interesse real E o agente/lead estiver no MODO DE PREÇO BLOQUEADO (se o modo de preço for CATÁLOGO LIBERADO, você mesmo responde e conduz a venda sem pausar!).
+- special_payment: Cliente pediu forma de pagamento especial fora das autorizadas.
+- discount_request: Cliente pediu desconto não autorizado ou acima do teto permitido.
+- ready_to_close_condition: Cliente quer fechar, mas pediu condição fora do catálogo/treinamento que exige validação humana.
+- custom_proposal: Cliente pediu orçamento personalizado não coberto pelo catálogo.
+- human_approval_needed: Cliente pediu para falar com um humano ou apresentou demanda que foge da alçada do agente.
 - outside_permissions: Cliente pediu algo fora das permissões configuradas para o agente.
-- insufficient_info: Cliente demonstrou interesse, mas não há informações configuradas suficientes para avançar com segurança.
+- insufficient_info: Informação essencial não consta no treinamento/catálogo para responder com segurança.
 
 Quando needsAuthorization = true:
 - NUNCA prometa desconto, prazo, condição especial ou valor não autorizado.
-- Responda de forma cordial e profissional informando que está validando a solicitação com o responsável comercial da ${params.companyName} para dar retorno seguro em seguida.
+- Responda de forma curta e cordial avisando que está validando com a equipe responsável da ${params.companyName} para dar retorno em seguida.
 - Defina commercialState = "aguardando_aprovacao", needsAuthorization = true, noticeType, noticePriority ("alta" | "media" | "baixa"), reason, suggestedNextAction, requestedActionType, requestedActionDetails e conversationSummary.
 
-REGRAS DE FORMATO E SEGURANÇA:
-- Responda em português do Brasil natural de WhatsApp (1 a 3 frases objetivas, máximo 1 pergunta por mensagem).
+${buildWhatsAppStyleBlock(params.behavior)}
+
+REGRAS DE SEGURANÇA E VERACIDADE:
+- Adapte 100% do vocabulário ao produto/serviço cadastrado neste agente (nunca fale de serviços que não pertencem à empresa acima).
 - Nunca misture dados de outros clientes. Consulte apenas este histórico.
-- Nunca invente informações, depoimentos, garantias, valores ou prazos não autorizados.
+- Nunca invente informações, preços, links, depoimentos, garantias ou prazos que não estejam no treinamento.
 - Se o cliente pedir para parar/não entrar mais em contato, respeite imediatamente.`;
 }
 
@@ -1183,10 +1997,14 @@ async function runAISalesReplyForSession(params: {
   inst: {
     id: string;
     ownerUid: string;
+    name?: string;
     engine: string;
+    status?: string;
+    pausedManually?: boolean;
     gatewayUrl: string;
     gatewayApiKey: string;
     gatewayInstanceName: string;
+    accessTokenEncrypted?: string;
     dailyLimit: number;
     sentToday: number;
   };
@@ -1215,14 +2033,19 @@ async function runAISalesReplyForSession(params: {
   inFlightLeadSessions.add(lockKey);
 
   try {
+    const ownerSummary = await getUserSummaryByUid(ownerUid);
+    if (!ownerSummary || ownerSummary.plan !== 'escala') {
+      return { ok: false, skipped: 'escala_plan_required', error: ESCALA_REQUIRED_MESSAGE };
+    }
     let agent = await getAgentByIdForUser(ownerUid, params.agentId);
     if (!agent) {
       const allAgents = await listAgentsForUser(ownerUid);
       agent = allAgents.find((a) => a.enabled) || allAgents[0] || null;
     }
-    if (!agent || !agent.enabled) {
+    if (!agent || !agent.enabled || agent.pausedManually) {
       return { ok: false, skipped: 'no_enabled_agent' };
     }
+    const behavior = resolveAgentBehaviorConfig(agent);
 
     const session = await upsertLeadSessionForUser(ownerUid, {
       leadId: params.leadId,
@@ -1254,6 +2077,56 @@ async function runAISalesReplyForSession(params: {
       return { ok: false, skipped: `status_${session.status}` };
     }
 
+    // Monitoramento compartilhado com o disparador (sem bloqueio por limite diário artificial)
+    const secControls = await getOrCreateSecurityControls(ownerUid).catch(() => null);
+    if (secControls?.emergencyPauseAll) {
+      const pauseErr = 'Parada global de emergência ativa. Resposta automática da IA interrompida.';
+      await upsertLeadSessionForUser(ownerUid, {
+        leadId: params.leadId,
+        phone: cleanPhone,
+        leadName: params.leadName,
+        companyName: session.companyName,
+        businessSegment: session.businessSegment,
+        campaignId: session.campaignId,
+        campaignName: session.campaignName,
+        agentId: agent.id,
+        agentName: agent.name,
+        instanceId: inst.id,
+        lastError: pauseErr,
+      });
+      return { ok: false, error: pauseErr };
+    }
+
+    const liveInst = (await getInstanceForUser(ownerUid, inst.id)) || inst;
+    if (liveInst.pausedManually || !isInstanceConnectedLive(liveInst)) {
+      const connErr = liveInst.pausedManually
+        ? `Conexão WhatsApp "${liveInst.name || liveInst.id}" está pausada manualmente.`
+        : `Conexão WhatsApp "${liveInst.name || liveInst.id}" não está conectada para envio da IA.`;
+      await recordAIAgentErrorForUser(ownerUid, {
+        sessionId: session.id,
+        campaignId: session.campaignId,
+        agentId: agent.id,
+        instanceId: liveInst.id,
+        phone: cleanPhone,
+        errorType: 'instance_unavailable',
+        errorMessage: connErr,
+      });
+      await upsertLeadSessionForUser(ownerUid, {
+        leadId: params.leadId,
+        phone: cleanPhone,
+        leadName: params.leadName,
+        companyName: session.companyName,
+        businessSegment: session.businessSegment,
+        campaignId: session.campaignId,
+        campaignName: session.campaignName,
+        agentId: agent.id,
+        agentName: agent.name,
+        instanceId: liveInst.id,
+        lastError: connErr,
+      });
+      return { ok: false, error: connErr };
+    }
+
     if (params.latestInboundBody && isOptOutMessage(params.latestInboundBody)) {
       const lgpdReply =
         'Entendido! Respeitamos sua decisão e removemos seu contato imediatamente da nossa lista. Você não receberá mais mensagens nossas. Obrigado!';
@@ -1267,7 +2140,7 @@ async function runAISalesReplyForSession(params: {
         campaignName: session.campaignName,
         agentId: agent.id,
         agentName: agent.name,
-        instanceId: inst.id,
+        instanceId: liveInst.id,
         status: 'opted_out',
         salesStage: 'perdido',
         commercialState: 'sem_interesse',
@@ -1276,16 +2149,18 @@ async function runAISalesReplyForSession(params: {
       if (params.leadId && !params.leadId.startsWith('direct')) {
         await updateLeadStageForUser(ownerUid, params.leadId, 'descartado').catch(() => {});
       }
-      const sentLgpd = await dispatchRealWhatsAppOnServer({
-        instance: inst,
-        phone: cleanPhone,
-        replyJid: params.replyJid,
-        message: lgpdReply,
-        simulateTyping: true,
-      });
+      const sentLgpd = await runWithInstanceLock(liveInst.id, async () =>
+        dispatchRealWhatsAppOnServer({
+          instance: liveInst,
+          phone: cleanPhone,
+          replyJid: params.replyJid,
+          message: lgpdReply,
+          simulateTyping: true,
+        })
+      );
       if (sentLgpd.ok) {
         await createMessageLogForUser(ownerUid, {
-          instanceId: inst.id,
+          instanceId: liveInst.id,
           leadId: params.leadId,
           campaignId: session.campaignId,
           leadName: params.leadName,
@@ -1296,37 +2171,9 @@ async function runAISalesReplyForSession(params: {
           externalId: sentLgpd.messageId || '',
           aiAgentId: agent.id,
         });
-        await incrementInstanceSentToday(ownerUid, inst.id).catch(() => {});
+        await incrementInstanceSentToday(ownerUid, liveInst.id).catch(() => {});
       }
       return { ok: true, skipped: 'opted_out', replyText: lgpdReply };
-    }
-
-    const quota = await checkDailyQuotaForUser(ownerUid);
-    if (!quota.allowed || (inst.sentToday || 0) >= (inst.dailyLimit || 120)) {
-      const msg = `Limite diário atingido (${quota.used}/${quota.limit}). IA pausada para proteção do chip.`;
-      await recordAIAgentErrorForUser(ownerUid, {
-        sessionId: session.id,
-        campaignId: session.campaignId,
-        agentId: agent.id,
-        instanceId: inst.id,
-        phone: cleanPhone,
-        errorType: 'quota_limit',
-        errorMessage: msg,
-      });
-      await upsertLeadSessionForUser(ownerUid, {
-        leadId: params.leadId,
-        phone: cleanPhone,
-        leadName: params.leadName,
-        companyName: session.companyName,
-        businessSegment: session.businessSegment,
-        campaignId: session.campaignId,
-        campaignName: session.campaignName,
-        agentId: agent.id,
-        agentName: agent.name,
-        instanceId: inst.id,
-        lastError: msg,
-      });
-      return { ok: false, error: msg };
     }
 
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -1364,12 +2211,15 @@ async function runAISalesReplyForSession(params: {
 
     const hasHumanHistory = isolatedHistory.some((m) => m.direction === 'outbound' && !m.aiAgentId);
     const activeAuthorization = (session.activeAuthorization || '').trim();
+    const hasExplicitLeadPriceOverride =
+      leadConfig.closingStrategy.priceDisclosureMode === 'present_configured_price' &&
+      leadConfig.standardPrice > 0;
+    const hasAuthKeyword = /pre[çc]o|valor|or[çc]amento|proposta|desconto|parcel|pagamento|condi[çc]|r\$|\d{2,}/i.test(
+      activeAuthorization
+    );
+    const agentCatalogOpen = (agent.pricePolicyMode || 'catalog_open') === 'catalog_open';
     const canPresentConfiguredPrice =
-      (leadConfig.closingStrategy.priceDisclosureMode === 'present_configured_price' &&
-        leadConfig.standardPrice > 0) ||
-      /pre[çc]o|valor|or[çc]amento|proposta|desconto|parcel|pagamento|condi[çc]|r\$|\d{2,}/i.test(
-        activeAuthorization
-      );
+      hasExplicitLeadPriceOverride || hasAuthKeyword || agentCatalogOpen;
 
     const historyFormatted =
       isolatedHistory.length > 0
@@ -1395,14 +2245,14 @@ async function runAISalesReplyForSession(params: {
       },
     });
 
-    const prompt = `Analise os dados do estabelecimento, a configuração comercial individual deste lead, o modelo/mensagem inicial enviada pela campanha, a memória atual desta sessão e o histórico isolado para gerar a próxima resposta ideal no WhatsApp.
+    const prompt = `Analise os dados do contato/lead, a configuração comercial individual deste lead, o modelo/mensagem inicial enviada pela campanha, a memória atual desta sessão e o histórico isolado para gerar a próxima resposta ideal no WhatsApp.
 
-DADOS DO ESTABELECIMENTO / LEAD:
+DADOS DO CONTATO / LEAD:
 - Nome: ${params.leadName}
 - Empresa: ${session.companyName || params.companyName || params.leadName}
-- Segmento / Cargo: ${session.businessSegment || params.businessSegment || 'Não informado'}
+- Segmento / Interesse: ${session.businessSegment || params.businessSegment || 'Não informado'}
 - Notas / Diagnóstico prévio: ${params.leadNotes || 'Sem notas prévias'}
-- Link Google Maps: ${params.leadMapsUrl || 'Não informado'}
+- Link de referência: ${params.leadMapsUrl || 'Não informado'}
 - Campanha de origem: ${session.campaignName || 'Atendimento Direto'}
 - Modelo inicial enviado: ${session.originTemplateName || params.originTemplateName || 'Mensagem personalizada'}
 - Mensagem inicial que iniciou este contato: ${session.originTemplateBody || params.originTemplateBody || '(Ver histórico abaixo)'}
@@ -1421,14 +2271,24 @@ ${historyFormatted}`;
       contents: prompt,
       config: {
         thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction: buildCloserDeSitesSystemPrompt({
+        systemInstruction: buildUniversalAgentSystemPrompt({
           agentName: agent.name,
           companyName: agent.companyName,
+          agentCategory: agent.agentCategory,
+          businessNiche: agent.businessNiche,
+          targetAudience: agent.targetAudience,
           specialty: agent.specialty,
           pricingCatalog: agent.pricingCatalog,
+          knowledgeBase: agent.knowledgeBase,
+          objectionPlaybook: agent.objectionPlaybook,
+          closingGoal: agent.closingGoal,
+          forbiddenTopics: agent.forbiddenTopics,
+          pricePolicyMode: agent.pricePolicyMode,
           systemGuidelines: agent.systemGuidelines,
+          behavior,
           leadConfig,
           activeAuthorization,
+          hasExplicitLeadPriceOverride,
           canPresentConfiguredPrice,
           hasHumanHistory,
         }),
@@ -1439,7 +2299,7 @@ ${historyFormatted}`;
             replyMessage: {
               type: Type.STRING,
               description:
-                'Mensagem natural e objetiva para enviar ao cliente no WhatsApp, respeitando rigorosamente a autorização de preços e limites do lead.',
+                `Mensagem natural e curta para WhatsApp com no máximo ${behavior.maxReplyChars} caracteres e ${behavior.maxSentences} frase(s), respeitando rigorosamente o treinamento e os limites configurados.`,
             },
             salesStage: {
               type: Type.STRING,
@@ -1453,7 +2313,7 @@ ${historyFormatted}`;
             },
             identifiedNeeds: {
               type: Type.STRING,
-              description: 'Resumo atualizado das necessidades digitais identificadas do estabelecimento.',
+              description: 'Resumo atualizado das necessidades, preferências ou pedidos identificados do cliente.',
             },
             newObjection: {
               type: Type.STRING,
@@ -1574,20 +2434,31 @@ ${historyFormatted}`;
       leadStageRecommendation?: string;
     };
 
-    let replyText = (parsed.replyMessage || '').trim();
+    let replyText = enforceWhatsAppConciseness(parsed.replyMessage || '', behavior);
     if (!replyText) return { ok: false, error: 'Resposta vazia da IA.' };
+
+    const explicitInterestOrBudgetSignal =
+      !canPresentConfiguredPrice &&
+      (Boolean(parsed.realInterestDetected) ||
+        ['interesse_demonstrado', 'preco_apresentado', 'pronto_para_fechar', 'aguardando_aprovacao'].includes(
+          parsed.commercialState || ''
+        ) ||
+        ['interesse', 'proposta', 'fechamento'].includes(parsed.salesStage || '') ||
+        detectInterestOrBudgetInquiry(params.latestInboundBody));
 
     let needsAuth = Boolean(
       parsed.needsAuthorization ||
         parsed.shouldTransferToHuman ||
-        (parsed.realInterestDetected && !canPresentConfiguredPrice)
+        explicitInterestOrBudgetSignal
     );
     let resolvedNoticeType = (parsed.noticeType || 'real_interest').trim();
     let resolvedReason = (
       parsed.handoffAlertReason ||
       parsed.requestedActionDetails ||
       parsed.identifiedNeeds ||
-      ''
+      (explicitInterestOrBudgetSignal
+        ? 'Lead demonstrou interesse ou solicitou valores/orçamento — assuma manualmente para enviar proposta.'
+        : '')
     ).trim();
 
     // Hard server-side guardrail: never allow prices/values (R$) or installments to leak when not authorized for this lead.
@@ -1597,7 +2468,10 @@ ${historyFormatted}`;
       resolvedReason =
         resolvedReason ||
         'Lead perguntou sobre valores e a configuração deste lead exige autorização antes de informar preços.';
-      replyText = `Perfeito! Acabei de acionar o responsável comercial aqui da ${agent.companyName} para validar e te passar uma proposta e condições sob medida para o seu projeto.`;
+      replyText = enforceWhatsAppConciseness(
+        `Perfeito! Acabei de acionar o responsável da ${agent.companyName} para te passar a proposta certinha.`,
+        behavior
+      );
     }
 
     // Re-verify human did not pause/take over/lock while Gemini was generating
@@ -1617,23 +2491,64 @@ ${historyFormatted}`;
       return { ok: false, skipped: `status_${latestSession.status}` };
     }
 
-    const sendResult = await dispatchRealWhatsAppOnServer({
-      instance: inst,
-      phone: cleanPhone,
-      replyJid: params.replyJid,
-      message: replyText,
-      simulateTyping: true,
+    // Serialize AI reply through the shared per-instance dispatch mutex so it never collides with active campaigns
+    const sendResult = await runWithInstanceLock(liveInst.id, async () => {
+      const freshInst = (await getInstanceForUser(ownerUid, liveInst.id)) || liveInst;
+      if (freshInst.pausedManually || !isInstanceConnectedLive(freshInst)) {
+        const msg = freshInst.pausedManually
+          ? `Conexão WhatsApp "${freshInst.name || freshInst.id}" pausada manualmente.`
+          : `Conexão WhatsApp "${freshInst.name || freshInst.id}" não está conectada para envio.`;
+        return {
+          ok: false,
+          error: msg,
+          classifiedError: classifyWhatsAppTransportError(msg),
+        };
+      }
+      return await dispatchRealWhatsAppOnServer({
+        instance: freshInst,
+        phone: cleanPhone,
+        replyJid: params.replyJid,
+        message: replyText,
+        simulateTyping: behavior.simulateTyping,
+      });
     });
 
     if (!sendResult.ok) {
       const sendErr = sendResult.error || 'Falha ao enviar resposta pelo WhatsApp.';
+      const classifiedSendErr =
+        sendResult.classifiedError || classifyWhatsAppTransportError(sendErr);
+      if (classifiedSendErr.requiresReconnect) {
+        await updateInstanceForUser(ownerUid, liveInst.id, {
+          status: 'disconnected',
+          lastError: sendErr,
+        }).catch(() => {});
+      } else if (
+        classifiedSendErr.category === 'rate_limited' ||
+        detectAccountRestrictionSignal(sendErr).restricted
+      ) {
+        await updateInstanceForUser(ownerUid, liveInst.id, {
+          restrictionReason: sendErr,
+          lastError: sendErr,
+        }).catch(() => {});
+        await evaluateAndApplyAutomaticProtection({
+          ownerUid,
+          instanceId: liveInst.id,
+          campaignId: session.campaignId,
+          agentId: agent.id,
+          signalType:
+            classifiedSendErr.category === 'rate_limited'
+              ? 'rate_limited'
+              : 'restriction_or_spam',
+          detail: sendErr,
+        }).catch(() => {});
+      }
       await recordAIAgentErrorForUser(ownerUid, {
         sessionId: session.id,
         campaignId: session.campaignId,
         agentId: agent.id,
-        instanceId: inst.id,
+        instanceId: liveInst.id,
         phone: cleanPhone,
-        errorType: 'whatsapp_send_failed',
+        errorType: classifiedSendErr.category || 'whatsapp_send_failed',
         errorMessage: sendErr,
       });
       await upsertLeadSessionForUser(ownerUid, {
@@ -1646,7 +2561,7 @@ ${historyFormatted}`;
         campaignName: session.campaignName,
         agentId: agent.id,
         agentName: agent.name,
-        instanceId: inst.id,
+        instanceId: liveInst.id,
         lastError: sendErr,
       });
       return { ok: false, error: sendErr };
@@ -1925,6 +2840,994 @@ ${historyFormatted}`;
   }
 }
 
+function isAllowedSheetRedirectUrl(rawUrl: string): boolean {
+  const directCheck = isSafeCloudSheetUrl(rawUrl);
+  if (directCheck.valid) return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '169.254.169.254' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return (
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.1drv.com') ||
+      host.endsWith('.livefilestore.com') ||
+      host.endsWith('.sharepoint.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function fetchCloudSheetCsvSafely(rawSheetUrl: string): Promise<{
+  ok: boolean;
+  csvText?: string;
+  provider?: 'google_sheets' | 'onedrive';
+  error?: string;
+}> {
+  const check = isSafeCloudSheetUrl(rawSheetUrl);
+  if (!check.valid || !check.normalizedUrl) {
+    return { ok: false, error: check.reason || 'URL da planilha inválida.' };
+  }
+
+  let currentUrl = buildGoogleSheetsCsvExportUrl(check.normalizedUrl);
+  for (let hop = 0; hop < 5; hop += 1) {
+    if (!isAllowedSheetRedirectUrl(currentUrl)) {
+      return { ok: false, error: 'Redirecionamento da planilha fora dos domínios permitidos.' };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const resp = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Accept: 'text/csv,text/plain,*/*',
+          'User-Agent': 'Outvance-LegalSync/1.0',
+        },
+      });
+      clearTimeout(timer);
+
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get('location');
+        if (!loc) {
+          return { ok: false, error: 'Redirecionamento sem destino ao acessar planilha.' };
+        }
+        const resolved = new URL(loc, currentUrl).toString();
+        if (resolved.includes('accounts.google.com') || resolved.includes('login.microsoftonline.com')) {
+          return {
+            ok: false,
+            error:
+              'A planilha está privada. Compartilhe como "Qualquer pessoa com o link (Leitor)" ou publique como CSV.',
+          };
+        }
+        currentUrl = resolved;
+        continue;
+      }
+
+      if (!resp.ok) {
+        return {
+          ok: false,
+          error: `Falha ao baixar planilha (${resp.status}). Verifique se o link está público para leitura.`,
+        };
+      }
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      const text = await resp.text();
+      if (text.length > 5 * 1024 * 1024) {
+        return { ok: false, error: 'Planilha excede o limite de 5 MB.' };
+      }
+      if (contentType.includes('text/html') && /<html|<!doctype/i.test(text.slice(0, 300))) {
+        return {
+          ok: false,
+          error:
+            'O link retornou uma página HTML em vez de CSV. No Google Sheets, use o link de compartilhamento da planilha ou Publicar na Web (CSV).',
+        };
+      }
+
+      return {
+        ok: true,
+        csvText: text,
+        provider: check.provider,
+      };
+    } catch (err) {
+      clearTimeout(timer);
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Erro de rede ao sincronizar planilha.',
+      };
+    }
+  }
+
+  return { ok: false, error: 'Limite de redirecionamentos excedido ao acessar planilha.' };
+}
+
+async function syncCloudSpreadsheetForUser(
+  uid: string,
+  overrideUrl?: string
+): Promise<{
+  ok: boolean;
+  importedCount: number;
+  statusMessage: string;
+  error?: string;
+}> {
+  const cfg = await getLegalProcessConfigForUser(uid);
+  const targetUrl = (overrideUrl ?? cfg.sheetUrl ?? '').trim();
+  if (!targetUrl) {
+    return {
+      ok: false,
+      importedCount: 0,
+      statusMessage: 'Nenhuma URL de planilha configurada.',
+      error: 'Informe o link da planilha Google Sheets ou OneDrive antes de sincronizar.',
+    };
+  }
+
+  const fetched = await fetchCloudSheetCsvSafely(targetUrl);
+  if (!fetched.ok || !fetched.csvText) {
+    const errMsg = fetched.error || 'Falha ao ler planilha.';
+    await upsertLegalProcessConfigForUser(uid, {
+      sheetUrl: targetUrl,
+      lastSyncStatus: `Erro: ${errMsg}`,
+    }).catch(() => {});
+    return { ok: false, importedCount: 0, statusMessage: errMsg, error: errMsg };
+  }
+
+  const parsedRows = parseSpreadsheetCsv(fetched.csvText);
+  if (parsedRows.length === 0) {
+    const emptyErr =
+      'Nenhuma linha válida encontrada. Verifique as colunas A (Nome), B (CPF 11 dígitos), C (Processo CNJ) e D (Tribunal, ex: TRT2).';
+    await upsertLegalProcessConfigForUser(uid, {
+      sheetUrl: targetUrl,
+      sheetProvider: fetched.provider || 'google_sheets',
+      lastSyncStatus: emptyErr,
+    }).catch(() => {});
+    return { ok: false, importedCount: 0, statusMessage: emptyErr, error: emptyErr };
+  }
+
+  const provider = fetched.provider || 'google_sheets';
+  const savedCount = await replaceOrUpsertSyncedLegalClientsForUser(uid, parsedRows, provider, true);
+  const statusMsg = `${savedCount} cliente(s) sincronizado(s) com sucesso.`;
+  await upsertLegalProcessConfigForUser(uid, {
+    sheetUrl: targetUrl,
+    sheetProvider: provider,
+    lastSyncedAt: new Date(),
+    lastSyncStatus: statusMsg,
+    lastSyncCount: savedCount,
+  });
+
+  return { ok: true, importedCount: savedCount, statusMessage: statusMsg };
+}
+
+interface DataJudMovementItem {
+  nome: string;
+  dataHora: string;
+  complementos: string[];
+}
+
+async function queryDataJudProcess(
+  processNumber: string,
+  tribunal: string
+): Promise<{
+  ok: boolean;
+  errorCode?: 'missing_key' | 'invalid_tribunal' | 'not_found' | 'http_error';
+  error?: string;
+  classe?: string;
+  orgaoJulgador?: string;
+  tribunalDisplay?: string;
+  processFormatted?: string;
+  movements?: DataJudMovementItem[];
+  rawSummary?: string;
+}> {
+  const apiKey = (process.env.DATAJUD_API_KEY || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      errorCode: 'missing_key',
+      error: 'Variável DATAJUD_API_KEY não configurada nos Secrets do servidor.',
+    };
+  }
+
+  const slug = normalizeTribunalSlug(tribunal);
+  if (!/^[a-z0-9]{2,16}$/.test(slug)) {
+    return {
+      ok: false,
+      errorCode: 'invalid_tribunal',
+      error: `Tribunal inválido na planilha (${tribunal}). Use siglas como TRT2, TRT15, TST ou TJSP.`,
+    };
+  }
+
+  const digits = normalizeProcessDigits(processNumber);
+  const formattedCnj = formatCnjProcess(digits);
+  const endpoint = `https://api-publica.datajud.cnj.jus.br/api_publica_${slug}/_search`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `APIKey ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: {
+          bool: {
+            should: [
+              { match: { numeroProcesso: digits } },
+              { match: { numeroProcesso: formattedCnj } },
+            ],
+            minimum_should_match: 1,
+          },
+        },
+        size: 1,
+      }),
+    });
+    clearTimeout(timer);
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        errorCode: 'http_error',
+        error: `DataJud (${formatTribunalDisplay(slug)}) retornou HTTP ${response.status}.`,
+      };
+    }
+
+    const payload = (await response.json()) as {
+      hits?: {
+        hits?: Array<{
+          _source?: {
+            numeroProcesso?: string;
+            classe?: { nome?: string };
+            orgaoJulgador?: { nome?: string };
+            movimentos?: Array<{
+              nome?: string;
+              dataHora?: string;
+              complementosTabelados?: Array<{ nome?: string; descricao?: string }>;
+            }>;
+          };
+        }>;
+      };
+    };
+
+    const source = payload.hits?.hits?.[0]?._source;
+    if (!source) {
+      return {
+        ok: false,
+        errorCode: 'not_found',
+        error: `Processo ${formattedCnj} não localizado no servidor público do ${formatTribunalDisplay(slug)}.`,
+      };
+    }
+
+    const rawMovs = Array.isArray(source.movimentos) ? source.movimentos : [];
+    const sortedMovs: DataJudMovementItem[] = [...rawMovs]
+      .sort((a, b) => Date.parse(b.dataHora || '') - Date.parse(a.dataHora || ''))
+      .slice(0, 6)
+      .map((m) => ({
+        nome: (m.nome || 'Movimentação registrada').trim(),
+        dataHora: m.dataHora || '',
+        complementos: Array.isArray(m.complementosTabelados)
+          ? m.complementosTabelados
+              .map((c) => [c.descricao, c.nome].filter(Boolean).join(': '))
+              .filter(Boolean)
+          : [],
+      }));
+
+    if (sortedMovs.length === 0) {
+      return {
+        ok: false,
+        errorCode: 'not_found',
+        error: `Processo localizado no ${formatTribunalDisplay(slug)}, mas sem movimentações recentes disponíveis.`,
+      };
+    }
+
+    const lines = sortedMovs.map((m) => {
+      const dateStr = m.dataHora
+        ? new Date(m.dataHora).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+        : 'Data não informada';
+      const comp = m.complementos.length > 0 ? ` (${m.complementos.join(' | ')})` : '';
+      return `- ${dateStr}: ${m.nome}${comp}`;
+    });
+
+    const rawSummary = [
+      `Tribunal: ${formatTribunalDisplay(slug)}`,
+      source.classe?.nome ? `Classe: ${source.classe.nome}` : '',
+      source.orgaoJulgador?.nome ? `Órgão: ${source.orgaoJulgador.nome}` : '',
+      'Movimentações recentes:',
+      ...lines,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      ok: true,
+      classe: source.classe?.nome || '',
+      orgaoJulgador: source.orgaoJulgador?.nome || '',
+      tribunalDisplay: formatTribunalDisplay(slug),
+      processFormatted: formattedCnj,
+      movements: sortedMovs,
+      rawSummary,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      ok: false,
+      errorCode: 'http_error',
+      error: err instanceof Error ? err.message : 'Erro ao consultar API pública do DataJud.',
+    };
+  }
+}
+
+async function translateDataJudMovementWithGemini(params: {
+  clientName: string;
+  processNumber: string;
+  tribunal: string;
+  rawSummary: string;
+}): Promise<{ ok: boolean; translatedText?: string; error?: string }> {
+  if (!isGeminiConfigured()) {
+    return {
+      ok: false,
+      error: 'GEMINI_API_KEY não configurada nos Secrets do servidor.',
+    };
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const firstName = params.clientName.trim().split(/\s+/)[0] || params.clientName;
+  const prompt = `Traduza a movimentação jurídica oficial abaixo do DataJud para uma mensagem de WhatsApp acolhedora, clara e simples para o cliente ${firstName} (nome completo: ${params.clientName}).
+
+Processo: ${params.processNumber} (${params.tribunal})
+Dados brutos do tribunal:
+${params.rawSummary}
+
+Regras obrigatórias:
+1. NUNCA envie jargões jurídicos técnicos crus ("concluso", "julgada procedente em parte", "alvará", "autos", "trânsito em julgado") sem explicar em linguagem humana simples do dia a dia.
+2. Se o processo teve ganho / sentença procedente / alvará / decisão favorável: use tom caloroso e comemorativo (ex: "Olha que notícia maravilhosa! Dei uma olhada aqui no sistema do tribunal...").
+3. Se o processo está em conclusão / aguardando despacho ou assinatura do juiz / audiência futura: use tom tranquilizador e claro explicando exatamente em que passo está (ex: está na mesa do juiz aguardando análise e assinatura, o que é parte normal do andamento).
+4. Seja fiel APENAS aos fatos listados acima. Nunca invente valores em dinheiro, prazos de pagamento ou datas que não estão nos dados.
+5. Escreva entre 2 e 4 frases curtas em português do Brasil, prontas para WhatsApp, sem asteriscos excessivos e sem mencionar "DataJud" ou "IA".`;
+
+  try {
+    const aiRes = await generateGeminiContentResilient(ai, {
+      contents: prompt,
+      preferredModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          'Você é a assistente acolhedora de um escritório de advocacia trabalhista. Traduza andamentos processuais técnicos do "juridiquês" para uma linguagem humana simples, empática e reconfortante no WhatsApp.',
+      },
+    });
+    const text = (aiRes.text || '').trim();
+    if (!text) {
+      return { ok: false, error: 'Gemini retornou resposta vazia.' };
+    }
+    return { ok: true, translatedText: text };
+  } catch (err) {
+    return { ok: false, error: formatGeminiErrorForUser(err) };
+  }
+}
+
+const LEGAL_FINANCIAL_HANDOFF_MESSAGE =
+  'Como essa parte envolve valores e transferências bancárias, vou pedir para o advogado ou para a nossa secretaria verificar o setor financeiro e te dar o retorno exato por aqui, combinado? Só um minutinho.';
+
+const LEGAL_OTHER_SUBJECT_HANDOFF_MESSAGE =
+  'Entendi perfeitamente o seu caso. Para te dar a orientação correta e segura sobre isso, vou passar a sua mensagem agora mesmo para um de nossos advogados especialistas humanos. Um minutinho que já vamos falar com você!';
+
+const LEGAL_ASK_IDENTITY_MESSAGE =
+  'Com certeza! Vou puxar a ficha do seu caso agora mesmo no nosso sistema. Para eu localizar com precisão, você poderia me confirmar o seu nome completo e o seu CPF, por favor?';
+
+const LEGAL_CPF_NOT_FOUND_MESSAGE =
+  'Não localizei o seu cadastro automaticamente na nossa lista pelo CPF informado. Mas fique tranquilo(a): já transferi a sua conversa para a nossa secretaria humana verificar a sua ficha e te responder por aqui em instantes!';
+
+async function deliverLegalWhatsAppText(params: {
+  ownerUid: string;
+  instance: Awaited<ReturnType<typeof getInstanceForUser>> | null | undefined;
+  phone: string;
+  replyJid?: string;
+  leadId: string;
+  leadName: string;
+  text: string;
+  simulateOnly: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (params.simulateOnly) {
+    return { ok: true };
+  }
+  const inst = params.instance;
+  if (!inst) {
+    return { ok: false, error: 'Nenhuma instância WhatsApp disponível.' };
+  }
+
+  const sendResult = await runWithInstanceLock(inst.id, async () => {
+    const freshInst = (await getInstanceForUser(params.ownerUid, inst.id)) || inst;
+    if (freshInst.pausedManually || !isInstanceConnectedLive(freshInst)) {
+      return {
+        ok: false,
+        error: `Conexão WhatsApp "${freshInst.name || freshInst.id}" não está conectada.`,
+      };
+    }
+    return await dispatchRealWhatsAppOnServer({
+      instance: freshInst,
+      phone: params.phone,
+      replyJid: params.replyJid,
+      message: params.text,
+      simulateTyping: true,
+    });
+  });
+
+  if (!sendResult.ok) {
+    return { ok: false, error: sendResult.error || 'Falha ao enviar resposta via WhatsApp.' };
+  }
+
+  await createMessageLogForUser(params.ownerUid, {
+    instanceId: inst.id,
+    leadId: params.leadId || 'direct_legal',
+    campaignId: 'legal_process',
+    leadName: params.leadName || params.phone,
+    phone: params.phone,
+    direction: 'outbound',
+    body: params.text,
+    status: 'sent',
+    externalId: sendResult.messageId || '',
+    aiAgentId: 'legal_concierge',
+  }).catch(() => {});
+
+  await incrementInstanceSentToday(params.ownerUid, inst.id).catch(() => {});
+  return { ok: true };
+}
+
+async function runLegalProcessConciergeInbound(params: {
+  ownerUid: string;
+  ownerEmail: string;
+  instance?: Awaited<ReturnType<typeof getInstanceForUser>> | null;
+  phone: string;
+  replyJid?: string;
+  senderName: string;
+  leadId?: string;
+  body: string;
+  simulateOnly?: boolean;
+}): Promise<{
+  handled: boolean;
+  outcome?: string;
+  replyText?: string;
+  rawMovement?: string;
+  sessionStatus?: string;
+  legalState?: string;
+  matchedClientName?: string;
+  processNumber?: string;
+  tribunal?: string;
+  note?: string;
+  error?: string;
+}> {
+  if (!isLegalProcessExclusiveUser(params.ownerEmail)) {
+    return { handled: false };
+  }
+
+  const cleanPhone = sanitizePhoneDigits(params.phone) || '5511999990000';
+  const senderLabel = (params.senderName || cleanPhone).trim().slice(0, 120);
+  const existingSession = await findLeadSessionByPhone(params.ownerUid, cleanPhone);
+
+  // Automatic Reactivation after ticket closure (Section 6)
+  let sessionWasReopenedFromClosed = false;
+  if (existingSession && existingSession.status === 'closed') {
+    sessionWasReopenedFromClosed = true;
+    await updateLeadSessionControlForUser(params.ownerUid, existingSession.id, {
+      status: 'active',
+      commercialState: 'conversa_iniciada',
+      commercialStatus: 'Atendimento reativado automaticamente após encerramento',
+      handoffAlertActive: false,
+      handoffAlertReason: '',
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, existingSession.id, 'idle', '');
+  }
+
+  // Silence Rule: While in human takeover / awaiting authorization / paused / transferred / opted_out, bot stays 100% silent
+  if (
+    existingSession &&
+    !sessionWasReopenedFromClosed &&
+    ['human_takeover', 'awaiting_authorization', 'paused', 'transferred', 'opted_out'].includes(
+      existingSession.status
+    )
+  ) {
+    return {
+      handled: true,
+      outcome: 'silenced_human_control',
+      replyText: '',
+      sessionStatus: existingSession.status,
+      legalState: existingSession.legalState || 'handed_off',
+      note: 'Robô em silêncio porque a conversa está em atendimento humano ou aguardando verificação.',
+    };
+  }
+
+  const activeSession =
+    existingSession ||
+    (await upsertLeadSessionForUser(params.ownerUid, {
+      leadId: params.leadId || 'direct_legal',
+      phone: cleanPhone,
+      leadName: senderLabel,
+      companyName: 'Atendimento Processual',
+      businessSegment: 'Advocacia / Processos',
+      campaignId: 'legal_process',
+      campaignName: 'Concierge Jurídico (DataJud)',
+      agentId: 'legal_concierge',
+      agentName: 'Concierge Jurídico',
+      instanceId: params.instance?.id || '',
+      status: 'active',
+      salesStage: 'abertura',
+      commercialState: 'conversa_iniciada',
+      commercialStatus: 'Atendimento processual iniciado',
+    }));
+
+  const currentLegalState = sessionWasReopenedFromClosed
+    ? 'idle'
+    : activeSession.legalState || 'idle';
+  const currentCandidateName = sessionWasReopenedFromClosed
+    ? ''
+    : activeSession.legalCandidateName || '';
+  const body = (params.body || '').trim();
+
+  // Rule 5A: Financial & Billing questions — NEVER mention money/dates, immediate urgent handoff
+  if (detectLegalFinancialInquiry(body)) {
+    const replyText = LEGAL_FINANCIAL_HANDOFF_MESSAGE;
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'awaiting_authorization',
+      commercialState: 'atendimento_humano',
+      commercialStatus: 'URGENTE: Dúvida financeira / valores (Pausado)',
+      handoffAlertActive: true,
+      handoffAlertReason: `URGENTE (Financeiro): Cliente perguntou sobre valores/pagamento ("${body.slice(0, 120)}").`,
+      handoffAlertAt: new Date(),
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'handed_off');
+
+    await createAgentNoticeForUser(params.ownerUid, {
+      leadId: activeSession.leadId,
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      leadName: senderLabel,
+      companyName: 'Setor Financeiro / Secretaria',
+      campaignId: 'legal_process',
+      campaignName: 'Triagem Financeira Jurídica',
+      agentId: 'legal_concierge',
+      agentName: 'Concierge Jurídico',
+      instanceId: params.instance?.id || '',
+      noticeType: 'special_payment',
+      priority: 'alta',
+      conversationSummary: `Cliente perguntou sobre valores/transferência: "${body.slice(0, 300)}"`,
+      identifiedNeed: 'Verificação financeira urgente de acordo/alvará/Pix',
+      reason: 'URGENTE (Financeiro): Robô bloqueou resposta automática sobre dinheiro e solicitou conferência humana.',
+      suggestedNextAction: 'Verificar setor financeiro com advogado/secretaria e assumir conversa no Inbox.',
+      requestedActionType: 'URGENTE — Conferência Financeira',
+      requestedActionDetails: body.slice(0, 400),
+    });
+
+    await createLegalConsultationForUser(params.ownerUid, {
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      senderName: senderLabel,
+      translatedReply: replyText,
+      rawMovement: body.slice(0, 400),
+      outcome: 'financial_handoff',
+    });
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: senderLabel,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: 'financial_handoff',
+      replyText,
+      sessionStatus: 'awaiting_authorization',
+      legalState: 'handed_off',
+      note: 'Aviso URGENTE financeiro gerado e robô pausado.',
+    };
+  }
+
+  const cpfInText = extractCpfFromText(body);
+  const isProcessQuestion = detectLegalProcessInquiry(body);
+  const isOtherSubjectOrNewLead = detectLegalOtherSubjectOrNewLead(body);
+
+  // Rule 5B: Other subjects / new leads / appointments
+  if (
+    !cpfInText &&
+    !isProcessQuestion &&
+    (isOtherSubjectOrNewLead || (currentLegalState !== 'awaiting_identity' && body.length > 18))
+  ) {
+    const replyText = LEGAL_OTHER_SUBJECT_HANDOFF_MESSAGE;
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'awaiting_authorization',
+      commercialState: 'atendimento_humano',
+      commercialStatus: 'Encaminhado p/ advogado especialista humano',
+      handoffAlertActive: true,
+      handoffAlertReason: `Novo assunto / agendamento / novo lead: "${body.slice(0, 140)}"`,
+      handoffAlertAt: new Date(),
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'handed_off');
+
+    await createAgentNoticeForUser(params.ownerUid, {
+      leadId: activeSession.leadId,
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      leadName: senderLabel,
+      companyName: 'Novo Assunto / Especialista',
+      campaignId: 'legal_process',
+      campaignName: 'Triagem Jurídica',
+      agentId: 'legal_concierge',
+      agentName: 'Concierge Jurídico',
+      instanceId: params.instance?.id || '',
+      noticeType: 'human_approval_needed',
+      priority: 'alta',
+      conversationSummary: `Mensagem recebida fora da consulta processual: "${body.slice(0, 300)}"`,
+      identifiedNeed: 'Atendimento por advogado especialista humano',
+      reason: 'Cliente trouxe novo assunto, pedido de agendamento ou novo caso.',
+      suggestedNextAction: 'Assumir a conversa no Inbox para orientação jurídica especializada.',
+      requestedActionType: 'Transferir p/ Advogado Especialista',
+      requestedActionDetails: body.slice(0, 400),
+    });
+
+    await createLegalConsultationForUser(params.ownerUid, {
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      senderName: senderLabel,
+      translatedReply: replyText,
+      rawMovement: body.slice(0, 400),
+      outcome: 'other_subject_handoff',
+    });
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: senderLabel,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: 'other_subject_handoff',
+      replyText,
+      sessionStatus: 'awaiting_authorization',
+      legalState: 'handed_off',
+      note: 'Transferido para advogado especialista e robô pausado.',
+    };
+  }
+
+  // Step 1: Client asks about process (or short greeting before identity) without CPF yet
+  if (!cpfInText) {
+    const looksLikeJustName =
+      currentLegalState === 'awaiting_identity' && body.length >= 3 && !isProcessQuestion;
+    const replyText = looksLikeJustName
+      ? 'Obrigado! Agora só preciso que você me envie também o seu CPF (pode digitar só os números) para eu localizar a sua ficha com segurança, por favor.'
+      : LEGAL_ASK_IDENTITY_MESSAGE;
+
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'active',
+      commercialStatus: 'Aguardando nome completo e CPF do cliente',
+      handoffAlertActive: false,
+    });
+    await updateLeadSessionLegalStateForUser(
+      params.ownerUid,
+      activeSession.id,
+      'awaiting_identity',
+      looksLikeJustName ? body.slice(0, 160) : currentCandidateName
+    );
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: senderLabel,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: 'awaiting_identity',
+      replyText,
+      sessionStatus: 'active',
+      legalState: 'awaiting_identity',
+      note: 'Solicitado nome completo e CPF (sem pedir número CNJ).',
+    };
+  }
+
+  // Step 1 Note + Step 2 + Step 3 + Step 4: Client provided CPF!
+  // Momentary silent processing pause before backend sheet & DataJud search
+  if (!params.simulateOnly) {
+    await new Promise((r) => setTimeout(r, 1800));
+  }
+
+  const legalConfig = await getLegalProcessConfigForUser(params.ownerUid);
+  if (legalConfig.autoSyncOnMessage && legalConfig.sheetUrl) {
+    await syncCloudSpreadsheetForUser(params.ownerUid).catch(() => {});
+  }
+
+  const matchedClient = await findLegalClientByCpfForUser(params.ownerUid, cpfInText);
+  const combinedNameInput = [currentCandidateName, body].filter(Boolean).join(' ').trim();
+  const nameDoubleCheck = matchedClient
+    ? doubleCheckClientNameMatch(matchedClient.clientName, combinedNameInput)
+    : { matched: false, reason: 'CPF não localizado na Coluna B da planilha.' };
+
+  if (!matchedClient || !nameDoubleCheck.matched) {
+    const replyText = LEGAL_CPF_NOT_FOUND_MESSAGE;
+    const reasonText = matchedClient
+      ? nameDoubleCheck.reason
+      : `CPF ${formatCpfDisplay(cpfInText)} não localizado na planilha de clientes.`;
+
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'awaiting_authorization',
+      commercialState: 'atendimento_humano',
+      commercialStatus: 'Transferido p/ secretaria (cadastro não encontrado)',
+      handoffAlertActive: true,
+      handoffAlertReason: reasonText,
+      handoffAlertAt: new Date(),
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'handed_off', '');
+
+    await createAgentNoticeForUser(params.ownerUid, {
+      leadId: activeSession.leadId,
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      leadName: senderLabel,
+      companyName: 'Secretaria Jurídica',
+      campaignId: 'legal_process',
+      campaignName: 'Consulta Processual (DataJud)',
+      agentId: 'legal_concierge',
+      agentName: 'Concierge Jurídico',
+      instanceId: params.instance?.id || '',
+      noticeType: 'human_approval_needed',
+      priority: 'alta',
+      conversationSummary: `Cliente enviou CPF ${formatCpfDisplay(cpfInText)} (${body.slice(0, 180)}). ${reasonText}`,
+      identifiedNeed: 'Conferência manual de cadastro na planilha pela secretaria',
+      reason: reasonText,
+      suggestedNextAction: 'Confirmar cadastro do cliente na planilha e assumir o atendimento no Inbox.',
+      requestedActionType: 'Secretaria — Cadastro não localizado',
+      requestedActionDetails: reasonText,
+    });
+
+    await createLegalConsultationForUser(params.ownerUid, {
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      senderName: senderLabel,
+      cpfQueried: cpfInText,
+      translatedReply: replyText,
+      rawMovement: reasonText,
+      outcome: 'cpf_not_found',
+    });
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: senderLabel,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: 'cpf_not_found',
+      replyText,
+      sessionStatus: 'awaiting_authorization',
+      legalState: 'handed_off',
+      note: reasonText,
+    };
+  }
+
+  // Step 3: Query CNJ DataJud Public API using Coluna C (Processo) and Coluna D (Tribunal)
+  const dataJudRes = await queryDataJudProcess(matchedClient.processNumber, matchedClient.tribunal);
+  if (!dataJudRes.ok || !dataJudRes.rawSummary) {
+    const replyText =
+      'Localizei a sua ficha aqui no escritório, mas o sistema do tribunal está passando por uma instabilidade neste instante. Já encaminhei o seu atendimento para a nossa secretaria te passar o andamento certinho por aqui, só um minutinho!';
+    const errDetail = dataJudRes.error || 'Falha ao consultar DataJud.';
+
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'awaiting_authorization',
+      commercialState: 'atendimento_humano',
+      commercialStatus: 'Transferido p/ secretaria (DataJud indisponível)',
+      handoffAlertActive: true,
+      handoffAlertReason: `${matchedClient.clientName} (${matchedClient.processNumber}): ${errDetail}`,
+      handoffAlertAt: new Date(),
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'handed_off', '');
+
+    await createAgentNoticeForUser(params.ownerUid, {
+      leadId: activeSession.leadId,
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      leadName: matchedClient.clientName,
+      companyName: matchedClient.tribunal,
+      campaignId: 'legal_process',
+      campaignName: 'Consulta Processual (DataJud)',
+      agentId: 'legal_concierge',
+      agentName: 'Concierge Jurídico',
+      instanceId: params.instance?.id || '',
+      noticeType: 'human_approval_needed',
+      priority: 'alta',
+      conversationSummary: `Cliente ${matchedClient.clientName} consultou processo ${matchedClient.processNumber} (${matchedClient.tribunal}).`,
+      identifiedNeed: 'Consulta manual no tribunal devido a indisponibilidade/ausência no DataJud',
+      reason: errDetail,
+      suggestedNextAction: 'Consultar processo manualmente e responder no Inbox.',
+      requestedActionType: 'Secretaria — Falha na consulta DataJud',
+      requestedActionDetails: errDetail,
+    });
+
+    await createLegalConsultationForUser(params.ownerUid, {
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      senderName: senderLabel,
+      cpfQueried: cpfInText,
+      clientNameMatched: matchedClient.clientName,
+      processNumber: matchedClient.processNumber,
+      tribunal: matchedClient.tribunal,
+      rawMovement: errDetail,
+      translatedReply: replyText,
+      outcome: dataJudRes.errorCode === 'not_found' ? 'datajud_not_found' : 'datajud_error',
+    });
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: matchedClient.clientName,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: dataJudRes.errorCode === 'not_found' ? 'datajud_not_found' : 'datajud_error',
+      replyText,
+      sessionStatus: 'awaiting_authorization',
+      legalState: 'handed_off',
+      matchedClientName: matchedClient.clientName,
+      processNumber: matchedClient.processNumber,
+      tribunal: matchedClient.tribunal,
+      error: errDetail,
+    };
+  }
+
+  // Step 4: Translate raw DataJud movement into warm human Portuguese via Gemini
+  const translationRes = await translateDataJudMovementWithGemini({
+    clientName: matchedClient.clientName,
+    processNumber: matchedClient.processNumber,
+    tribunal: matchedClient.tribunal,
+    rawSummary: dataJudRes.rawSummary,
+  });
+
+  if (!translationRes.ok || !translationRes.translatedText) {
+    const errDetail = translationRes.error || 'Falha na tradução via Gemini.';
+    const replyText =
+      'Localizei o seu processo no tribunal! Já pedi para a nossa equipe revisar a última atualização e te explicar os detalhes por aqui em um minutinho.';
+
+    await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+      status: 'awaiting_authorization',
+      commercialState: 'atendimento_humano',
+      commercialStatus: 'Transferido p/ secretaria (tradução indisponível)',
+      handoffAlertActive: true,
+      handoffAlertReason: `${matchedClient.clientName}: ${errDetail}`,
+      handoffAlertAt: new Date(),
+    });
+    await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'handed_off', '');
+
+    await createLegalConsultationForUser(params.ownerUid, {
+      sessionId: activeSession.id,
+      phone: cleanPhone,
+      senderName: senderLabel,
+      cpfQueried: cpfInText,
+      clientNameMatched: matchedClient.clientName,
+      processNumber: matchedClient.processNumber,
+      tribunal: matchedClient.tribunal,
+      rawMovement: dataJudRes.rawSummary,
+      translatedReply: replyText,
+      outcome: 'datajud_error',
+    });
+
+    await deliverLegalWhatsAppText({
+      ownerUid: params.ownerUid,
+      instance: params.instance,
+      phone: cleanPhone,
+      replyJid: params.replyJid,
+      leadId: activeSession.leadId,
+      leadName: matchedClient.clientName,
+      text: replyText,
+      simulateOnly: Boolean(params.simulateOnly),
+    });
+
+    return {
+      handled: true,
+      outcome: 'datajud_error',
+      replyText,
+      rawMovement: dataJudRes.rawSummary,
+      sessionStatus: 'awaiting_authorization',
+      legalState: 'handed_off',
+      matchedClientName: matchedClient.clientName,
+      processNumber: matchedClient.processNumber,
+      tribunal: matchedClient.tribunal,
+      error: errDetail,
+    };
+  }
+
+  const finalReply = translationRes.translatedText;
+  await updateLeadSessionControlForUser(params.ownerUid, activeSession.id, {
+    status: 'active',
+    commercialStatus: `Processo ${matchedClient.processNumber} (${matchedClient.tribunal}) informado`,
+    handoffAlertActive: false,
+  });
+  await updateLeadSessionLegalStateForUser(params.ownerUid, activeSession.id, 'consulted', '');
+
+  await createLegalConsultationForUser(params.ownerUid, {
+    sessionId: activeSession.id,
+    phone: cleanPhone,
+    senderName: senderLabel,
+    cpfQueried: cpfInText,
+    clientNameMatched: matchedClient.clientName,
+    processNumber: matchedClient.processNumber,
+    tribunal: matchedClient.tribunal,
+    rawMovement: dataJudRes.rawSummary,
+    translatedReply: finalReply,
+    outcome: 'consulted_success',
+  });
+
+  await deliverLegalWhatsAppText({
+    ownerUid: params.ownerUid,
+    instance: params.instance,
+    phone: cleanPhone,
+    replyJid: params.replyJid,
+    leadId: activeSession.leadId,
+    leadName: matchedClient.clientName,
+    text: finalReply,
+    simulateOnly: Boolean(params.simulateOnly),
+  });
+
+  return {
+    handled: true,
+    outcome: 'consulted_success',
+    replyText: finalReply,
+    rawMovement: dataJudRes.rawSummary,
+    sessionStatus: 'active',
+    legalState: 'consulted',
+    matchedClientName: matchedClient.clientName,
+    processNumber: matchedClient.processNumber,
+    tribunal: matchedClient.tribunal,
+    note: nameDoubleCheck.reason,
+  };
+}
+
 async function processInboundWhatsAppMessageAsync(instanceId: string, evt: InboundMessageEvent) {
   const dedupKey = `${instanceId}:${evt.id}`;
   if (processedExternalMessageIds.has(dedupKey)) return;
@@ -2099,23 +4002,128 @@ async function processInboundWhatsAppMessageAsync(instanceId: string, evt: Inbou
       ownerUid,
       cleanPhone,
       'skipped_replied',
-      'Contato respondeu — disparos interrompidos e conversa encaminhada ao agente.'
+      'Contato respondeu — disparos interrompidos e conversa encaminhada.'
     );
 
-    // Activate if an existing session exists (e.g. from "Entrar na conversa", "Ativar p/ quem respondeu", or previous AI campaign)
-    // OR if origin campaign has AI enabled (even if the campaign dispatch itself was stopped/paused!)
-    const shouldActivateCampaignAgent = Boolean(
-      originCampaign?.aiAgentEnabled && originCampaign.aiAgentId
-    );
-    const targetAgentId =
-      existingSession?.agentId ||
-      (shouldActivateCampaignAgent ? originCampaign!.aiAgentId : '');
+    const ownerSummary = await getUserSummaryByUid(ownerUid);
+    if (!ownerSummary) {
+      return;
+    }
+
+    // Exclusive Legal Process & DataJud Concierge (strictly restricted to authorized email)
+    if (isLegalProcessExclusiveUser(ownerSummary.email)) {
+      const legalConfig = await getLegalProcessConfigForUser(ownerUid).catch(() => null);
+      const matchesLegalInstance =
+        legalConfig?.enabled &&
+        (legalConfig.instanceId === 'all' || legalConfig.instanceId === instanceId);
+      const shouldPrioritizeLegalFlow =
+        Boolean(matchesLegalInstance) &&
+        (!originCampaign?.aiAgentEnabled || legalConfig?.instanceId === instanceId);
+
+      if (shouldPrioritizeLegalFlow) {
+        const legalResult = await runLegalProcessConciergeInbound({
+          ownerUid,
+          ownerEmail: ownerSummary.email,
+          instance: inst,
+          phone: cleanPhone,
+          replyJid: evt.replyJid,
+          senderName: resolvedLeadName,
+          leadId: resolvedLeadId,
+          body: evt.body,
+          simulateOnly: false,
+        });
+        if (legalResult.handled) {
+          return;
+        }
+      }
+    }
+
+    if (ownerSummary.plan !== 'escala') {
+      return;
+    }
+
+    // Activate automatically when origin campaign has AI enabled (even if the campaign dispatch itself was paused/completed)
+    // OR if an existing active session exists
+    const shouldActivateCampaignAgent = Boolean(originCampaign?.aiAgentEnabled);
+    let targetAgentId = '';
+
+    if (shouldActivateCampaignAgent && originCampaign) {
+      const originOutboundMs = originOutbound ? new Date(originOutbound.createdAt).getTime() : 0;
+      const existingSessMs = existingSession ? new Date(existingSession.lastMessageAt).getTime() : 0;
+      const isFreshCampaignOverOldSession =
+        Boolean(existingSession) &&
+        existingSession!.status !== 'opted_out' &&
+        (existingSession!.campaignId !== originCampaign.id || originOutboundMs > existingSessMs);
+
+      if (
+        existingSession &&
+        existingSession.campaignId === originCampaign.id &&
+        ['human_takeover', 'awaiting_authorization', 'closed', 'opted_out', 'converted', 'paused', 'transferred'].includes(
+          existingSession.status
+        )
+      ) {
+        return;
+      }
+
+      targetAgentId = originCampaign.aiAgentId || existingSession?.agentId || '';
+      if (!targetAgentId) {
+        const fallbackAgents = await listAgentsForUser(ownerUid);
+        const picked =
+          fallbackAgents.find((a) => a.enabled && !a.pausedManually) ||
+          fallbackAgents.find((a) => !a.pausedManually) ||
+          fallbackAgents[0];
+        if (picked) targetAgentId = picked.id;
+      }
+
+      if (isFreshCampaignOverOldSession && targetAgentId) {
+        const campaignAgentObj = await getAgentByIdForUser(ownerUid, targetAgentId);
+        if (campaignAgentObj) {
+          await upsertLeadSessionForUser(ownerUid, {
+            leadId: resolvedLeadId,
+            phone: cleanPhone,
+            leadName: resolvedLeadName,
+            companyName: matchedLead?.company || existingSession?.companyName || resolvedLeadName,
+            businessSegment: matchedLead?.role || existingSession?.businessSegment || '',
+            campaignId: originCampaign.id,
+            campaignName: originCampaign.name,
+            agentId: campaignAgentObj.id,
+            agentName: campaignAgentObj.name,
+            instanceId,
+            originTemplateId: originOutbound?.templateId || '',
+            originTemplateName: originOutbound?.templateName || '',
+            originTemplateBody: originOutbound?.body || '',
+            status: 'active',
+            handoffAlertActive: false,
+            commercialStatus: 'Campanha IA assumiu conversa automaticamente',
+          }).catch(() => {});
+        }
+      }
+    } else if (existingSession?.agentId) {
+      targetAgentId = existingSession.agentId;
+    }
 
     if (!targetAgentId) {
       return;
     }
 
-    await runAISalesReplyForSession({
+    let targetAgent: Awaited<ReturnType<typeof listAgentsForUser>>[number] | null | undefined =
+      await getAgentByIdForUser(ownerUid, targetAgentId);
+    if ((!targetAgent || !targetAgent.enabled) && shouldActivateCampaignAgent) {
+      if (targetAgent && !targetAgent.enabled && !targetAgent.pausedManually) {
+        targetAgent = (await updateAgentForUser(ownerUid, targetAgent.id, { enabled: true })) || targetAgent;
+      } else {
+        const fallbackAgents = await listAgentsForUser(ownerUid);
+        targetAgent =
+          fallbackAgents.find((a) => a.enabled && !a.pausedManually) ||
+          fallbackAgents.find((a) => !a.pausedManually);
+      }
+    }
+    if (!targetAgent || !targetAgent.enabled || targetAgent.pausedManually) {
+      return;
+    }
+
+    const behavior = resolveAgentBehaviorConfig(targetAgent);
+    const replyPayload = {
       ownerUid,
       inst,
       cleanPhone,
@@ -2129,12 +4137,80 @@ async function processInboundWhatsAppMessageAsync(instanceId: string, evt: Inbou
       leadStage: matchedLead?.stage || '',
       campaignId: resolvedCampaignId,
       campaignName: originCampaign?.name || existingSession?.campaignName || 'Atendimento Pós-Resposta',
-      agentId: targetAgentId,
+      agentId: targetAgent.id,
       originTemplateId: originOutbound?.templateId || existingSession?.originTemplateId || '',
       originTemplateName: originOutbound?.templateName || existingSession?.originTemplateName || '',
       originTemplateBody: originOutbound?.body || existingSession?.originTemplateBody || '',
       latestInboundBody: evt.body,
-    });
+    };
+
+    if (behavior.autoReplyMode === 'draft_only') {
+      await upsertLeadSessionForUser(ownerUid, {
+        leadId: replyPayload.leadId,
+        phone: cleanPhone,
+        leadName: replyPayload.leadName,
+        companyName: replyPayload.companyName,
+        businessSegment: replyPayload.businessSegment,
+        campaignId: replyPayload.campaignId,
+        campaignName: replyPayload.campaignName,
+        agentId: targetAgent.id,
+        agentName: targetAgent.name,
+        instanceId: inst.id,
+        originTemplateId: replyPayload.originTemplateId,
+        originTemplateName: replyPayload.originTemplateName,
+        originTemplateBody: replyPayload.originTemplateBody,
+        commercialStatus: 'Modo rascunho (aguardando clique manual)',
+      }).catch(() => {});
+      return;
+    }
+
+    if (
+      behavior.autoReplyMode === 'only_business_hours' &&
+      !isWithinSaoPauloHours(behavior.businessHoursStart, behavior.businessHoursEnd)
+    ) {
+      await upsertLeadSessionForUser(ownerUid, {
+        leadId: replyPayload.leadId,
+        phone: cleanPhone,
+        leadName: replyPayload.leadName,
+        companyName: replyPayload.companyName,
+        businessSegment: replyPayload.businessSegment,
+        campaignId: replyPayload.campaignId,
+        campaignName: replyPayload.campaignName,
+        agentId: targetAgent.id,
+        agentName: targetAgent.name,
+        instanceId: inst.id,
+        originTemplateId: replyPayload.originTemplateId,
+        originTemplateName: replyPayload.originTemplateName,
+        originTemplateBody: replyPayload.originTemplateBody,
+        commercialStatus: `Fora do horário do agente (${behavior.businessHoursStart}h–${behavior.businessHoursEnd}h)`,
+      }).catch(() => {});
+      return;
+    }
+
+    const humanDelaySec =
+      behavior.responseDelayMinSec +
+      Math.floor(
+        Math.random() * (behavior.responseDelayMaxSec - behavior.responseDelayMinSec + 1)
+      );
+    const totalWaitMs = (behavior.debounceSeconds + humanDelaySec) * 1000;
+
+    if (!isServerlessRuntime && totalWaitMs > 0) {
+      const timerKey = `${ownerUid}:${cleanPhone}`;
+      const existingTimer = pendingInboundAiTimers.get(timerKey);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+      const timer = setTimeout(() => {
+        pendingInboundAiTimers.delete(timerKey);
+        runAISalesReplyForSession(replyPayload).catch((err) => {
+          console.error('Delayed AI sales reply failed:', err);
+        });
+      }, totalWaitMs);
+      pendingInboundAiTimers.set(timerKey, timer);
+      return;
+    }
+
+    await runAISalesReplyForSession(replyPayload);
   } catch (err) {
     console.error('Inbound webhook async handler failed:', err);
   }
@@ -2166,9 +4242,66 @@ function closeSocketSafely(sock: WASocket | null) {
   }
 }
 
-async function startBaileysSession(instanceId: string, pairingPhone?: string): Promise<BaileysSessionState> {
+const FALLBACK_WA_WEB_VERSION: [number, number, number] = [2, 3000, 1057361855];
+let cachedWaWebVersion: { version: [number, number, number]; fetchedAt: number } | null = null;
+
+async function resolveWhatsAppWebVersion(forceRefresh = false): Promise<[number, number, number]> {
+  if (
+    !forceRefresh &&
+    cachedWaWebVersion &&
+    Date.now() - cachedWaWebVersion.fetchedAt < 30 * 60 * 1000
+  ) {
+    return cachedWaWebVersion.version;
+  }
+
+  try {
+    const waWeb = await Promise.race([
+      fetchLatestWaWebVersion({}),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+    ]);
+    if (waWeb?.version && waWeb.version.length === 3) {
+      cachedWaWebVersion = { version: waWeb.version, fetchedAt: Date.now() };
+      return waWeb.version;
+    }
+  } catch {
+    // fallback below
+  }
+
+  try {
+    const baileysVer = await Promise.race([
+      fetchLatestBaileysVersion(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
+    if (baileysVer?.version && baileysVer.version[2] >= 1057000000) {
+      cachedWaWebVersion = { version: baileysVer.version, fetchedAt: Date.now() };
+      return baileysVer.version;
+    }
+  } catch {
+    // fallback below
+  }
+
+  return FALLBACK_WA_WEB_VERSION;
+}
+
+function clearBaileysReconnectTimer(session?: BaileysSessionState | null) {
+  if (session?.reconnectTimer) {
+    clearTimeout(session.reconnectTimer);
+    session.reconnectTimer = null;
+  }
+}
+
+async function startBaileysSession(
+  instanceId: string,
+  pairingPhone?: string,
+  options?: { isReconnect?: boolean; forceVersionRefresh?: boolean }
+): Promise<BaileysSessionState> {
   if (!isValidInstanceId(instanceId)) {
     throw new Error('ID de instância inválido.');
+  }
+
+  const normalizedPairingPhone = pairingPhone ? sanitizePhoneDigits(pairingPhone) : null;
+  if (pairingPhone && (!normalizedPairingPhone || normalizedPairingPhone.length < 10)) {
+    throw new Error('Número de WhatsApp inválido para código de pareamento. Informe DDI + DDD + número.');
   }
 
   const existing = baileysSessions.get(instanceId);
@@ -2176,6 +4309,7 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
     return existing;
   }
 
+  clearBaileysReconnectTimer(existing);
   if (existing?.socket) {
     closeSocketSafely(existing.socket);
   }
@@ -2185,41 +4319,48 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
     fs.mkdirSync(authDir, { recursive: true });
   }
 
+  const recentMessages = existing?.recentMessages || new Map<string, proto.IMessage>();
   const session: BaileysSessionState = {
     instanceId,
     socket: null,
     status: 'connecting',
     qrDataUrl: null,
     pairingCode: null,
-    pairingPhoneRequested: pairingPhone ? sanitizePhoneDigits(pairingPhone) : null,
+    pairingPhoneRequested: normalizedPairingPhone,
     pairingRequestedDone: false,
     phoneNumber: existing?.phoneNumber || '',
     pushName: existing?.pushName || '',
     lastError: '',
-    reconnectAttempts: existing?.reconnectAttempts || 0,
+    reconnectAttempts: options?.isReconnect ? existing?.reconnectAttempts || 0 : 0,
+    reconnectTimer: null,
+    manuallyDisconnected: false,
+    recentMessages,
     updatedAt: Date.now(),
   };
   baileysSessions.set(instanceId, session);
 
-  const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  let version: [number, number, number] | undefined;
-  try {
-    const latest = await fetchLatestBaileysVersion();
-    version = latest.version;
-  } catch {
-    version = undefined;
-  }
+  const [{ state, saveCreds }, version] = await Promise.all([
+    useMultiFileAuthState(authDir),
+    resolveWhatsAppWebVersion(Boolean(options?.forceVersionRefresh)),
+  ]);
 
   const sock = makeWASocket({
-    ...(version ? { version } : {}),
+    version,
     auth: state,
     logger: pino({ level: 'silent' }),
-    browser: Browsers.macOS('Desktop'),
+    browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: false,
     syncFullHistory: false,
     markOnlineOnConnect: false,
     connectTimeoutMs: 30000,
-    defaultQueryTimeoutMs: 30000,
+    defaultQueryTimeoutMs: 25000,
+    keepAliveIntervalMs: 30000,
+    getMessage: async (key) => {
+      if (key?.id) {
+        return recentMessages.get(key.id);
+      }
+      return undefined;
+    },
   });
 
   session.socket = sock;
@@ -2370,7 +4511,6 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
-    const isAppendHistory = type === 'append';
 
     for (const msg of messages) {
       const remoteJid = msg.key.remoteJid || '';
@@ -2399,6 +4539,7 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
         getCachedContactName(instanceId, remoteJid, resolvedPhone) ||
         resolvedPhone;
       const msgDate = extractTimestampDateFromWAMessage(msg.messageTimestamp);
+      const isAppendHistory = type === 'append' && Date.now() - msgDate.getTime() > 120_000;
 
       handleIncomingWhatsAppEvent(instanceId, {
         id: msg.key.id || `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -2433,16 +4574,13 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
+      let dataUrl: string | null = null;
       try {
-        const dataUrl = await QRCode.toDataURL(qr, {
+        dataUrl = await QRCode.toDataURL(qr, {
           width: 300,
           margin: 2,
           color: { dark: '#0f172a', light: '#ffffff' },
         });
-        current.qrDataUrl = dataUrl;
-        current.status = 'qr_ready';
-        current.lastError = '';
-        current.updatedAt = Date.now();
       } catch {
         current.lastError = 'Falha ao renderizar imagem do QR Code.';
       }
@@ -2452,17 +4590,36 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
         try {
           const code = await sock.requestPairingCode(current.pairingPhoneRequested);
           current.pairingCode = code.match(/.{1,4}/g)?.join('-') || code;
+          current.qrDataUrl = null;
+          current.status = 'qr_ready';
+          current.lastError = '';
           current.updatedAt = Date.now();
+          updateInstanceConnectionStatusById(instanceId, { status: 'qr_ready', lastError: '' }).catch(() => {});
         } catch (err) {
+          current.qrDataUrl = dataUrl;
+          current.status = dataUrl ? 'qr_ready' : 'error';
           current.lastError =
             err instanceof Error
               ? `Erro ao solicitar código de pareamento: ${err.message}`
               : 'Erro ao solicitar código de pareamento.';
+          current.updatedAt = Date.now();
+          updateInstanceConnectionStatusById(instanceId, {
+            status: current.status,
+            lastError: current.lastError,
+          }).catch(() => {});
         }
+      } else if (dataUrl) {
+        current.qrDataUrl = dataUrl;
+        current.pairingCode = null;
+        current.status = 'qr_ready';
+        current.lastError = '';
+        current.updatedAt = Date.now();
+        updateInstanceConnectionStatusById(instanceId, { status: 'qr_ready', lastError: '' }).catch(() => {});
       }
     }
 
     if (connection === 'open') {
+      clearBaileysReconnectTimer(current);
       current.status = 'connected';
       current.qrDataUrl = null;
       current.pairingCode = null;
@@ -2480,10 +4637,28 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
     }
 
     if (connection === 'close') {
-      const statusCode = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output
-        ?.statusCode;
+      const statusCode = Number(
+        (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output
+          ?.statusCode || 0
+      );
+
+      if (current.manuallyDisconnected) {
+        clearBaileysReconnectTimer(current);
+        current.status = 'disconnected';
+        current.qrDataUrl = null;
+        current.pairingCode = null;
+        current.socket = null;
+        current.lastError = '';
+        current.updatedAt = Date.now();
+        updateInstanceConnectionStatusById(instanceId, {
+          status: 'disconnected',
+          lastError: '',
+        }).catch(() => {});
+        return;
+      }
 
       if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+        clearBaileysReconnectTimer(current);
         current.status = 'disconnected';
         current.qrDataUrl = null;
         current.pairingCode = null;
@@ -2506,28 +4681,94 @@ async function startBaileysSession(instanceId: string, pairingPhone?: string): P
         return;
       }
 
+      if (statusCode === DisconnectReason.connectionReplaced || statusCode === 440) {
+        clearBaileysReconnectTimer(current);
+        current.status = 'disconnected';
+        current.qrDataUrl = null;
+        current.pairingCode = null;
+        current.socket = null;
+        current.lastError =
+          'Sessão substituída por outra conexão do mesmo WhatsApp. Clique em "Gerar QR Code" se quiser reconectar aqui.';
+        current.updatedAt = Date.now();
+        updateInstanceConnectionStatusById(instanceId, {
+          status: 'disconnected',
+          lastError: current.lastError,
+        }).catch(() => {});
+        return;
+      }
+
+      if (statusCode === 408 && !state.creds.registered) {
+        clearBaileysReconnectTimer(current);
+        current.status = 'disconnected';
+        current.qrDataUrl = null;
+        current.pairingCode = null;
+        current.socket = null;
+        current.lastError =
+          'O QR Code ou código expirou antes da leitura. Clique em "Gerar QR Code" para tentar novamente.';
+        current.updatedAt = Date.now();
+        updateInstanceConnectionStatusById(instanceId, {
+          status: 'disconnected',
+          lastError: current.lastError,
+        }).catch(() => {});
+        return;
+      }
+
+      if (statusCode === DisconnectReason.badSession || statusCode === 500 || statusCode === 405) {
+        try {
+          fs.rmSync(authDir, { recursive: true, force: true });
+        } catch {
+          // ignore
+        }
+      }
+
+      const isTransientUnregistered =
+        !state.creds.registered &&
+        [428, 405, 500, 503, 515, 0, DisconnectReason.connectionClosed, DisconnectReason.timedOut].includes(
+          statusCode
+        ) &&
+        current.reconnectAttempts < 2;
+
       const shouldAutoReconnect =
-        state.creds.registered ||
+        (state.creds.registered && statusCode !== DisconnectReason.connectionReplaced) ||
         statusCode === DisconnectReason.restartRequired ||
-        statusCode === 515;
+        statusCode === 515 ||
+        isTransientUnregistered;
 
       if (shouldAutoReconnect && current.reconnectAttempts < 6) {
         current.reconnectAttempts += 1;
         current.status = 'connecting';
-        const delayMs = Math.min(10000, current.reconnectAttempts * 1500);
-        setTimeout(() => {
-          startBaileysSession(instanceId).catch(() => {});
+        current.qrDataUrl = null;
+        current.socket = null;
+        current.updatedAt = Date.now();
+        const delayMs =
+          statusCode === DisconnectReason.restartRequired || statusCode === 515
+            ? 800
+            : Math.min(10000, current.reconnectAttempts * 1500);
+        clearBaileysReconnectTimer(current);
+        current.reconnectTimer = setTimeout(() => {
+          const latest = baileysSessions.get(instanceId);
+          if (latest?.manuallyDisconnected) return;
+          startBaileysSession(instanceId, current.pairingPhoneRequested || undefined, {
+            isReconnect: true,
+            forceVersionRefresh: statusCode === 428 || statusCode === 405,
+          }).catch(() => {});
         }, delayMs);
         return;
       }
 
+      clearBaileysReconnectTimer(current);
       current.status = 'error';
       current.qrDataUrl = null;
+      current.pairingCode = null;
       current.socket = null;
       current.lastError =
         (lastDisconnect?.error as Error | undefined)?.message ||
-        `Conexão encerrada (código ${statusCode ?? 'desconhecido'}).`;
+        `Conexão encerrada (código ${statusCode || 'desconhecido'}).`;
       current.updatedAt = Date.now();
+      updateInstanceConnectionStatusById(instanceId, {
+        status: 'error',
+        lastError: current.lastError,
+      }).catch(() => {});
     }
   });
 
@@ -3055,6 +5296,970 @@ async function notifyAdminOfNewRegistration(params: {
 
 let dbWarmupPromise: Promise<void> | null = null;
 
+async function ensureDbReadyForPublicRoute() {
+  if (!hasDatabaseConfig()) {
+    throw new Error('Banco de dados PostgreSQL não configurado.');
+  }
+  if (!dbWarmupPromise) {
+    dbWarmupPromise = ensureDatabaseReady().catch((err) => {
+      dbWarmupPromise = null;
+      throw err;
+    });
+  }
+  await dbWarmupPromise;
+}
+
+function resolveServerBaseUrl(req?: express.Request): string {
+  const configured = (process.env.APP_URL || process.env.PUBLIC_APP_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  if (req) {
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = rawProto === 'https' ? 'https' : 'http';
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim();
+    if (rawHost && /^[a-zA-Z0-9.:-]+$/.test(rawHost)) {
+      return `${proto}://${rawHost}`;
+    }
+  }
+  return `http://localhost:${PORT}`;
+}
+
+function extractJsonObjectFromText(rawText: string): unknown {
+  const trimmed = (rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const startObj = trimmed.indexOf('{');
+    const endObj = trimmed.lastIndexOf('}');
+    if (startObj >= 0 && endObj > startObj) {
+      try {
+        return JSON.parse(trimmed.slice(startObj, endObj + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function generateSitePayloadWithGemini(params: {
+  businessName: string;
+  niche: string;
+  city: string;
+  phone: string;
+  address?: string;
+}): Promise<{ payload: SiteProjectPayload; usedAi: boolean }> {
+  const fallback = buildFallbackSitePayload({
+    businessName: params.businessName,
+    niche: params.niche,
+    city: params.city,
+    phone: params.phone,
+  });
+
+  if (!isGeminiConfigured()) {
+    return { payload: fallback, usedAi: false };
+  }
+
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const prompt = [
+      `Crie a copy comercial em português brasileiro (pt-BR) para uma landing page profissional de alta conversão.`,
+      `Empresa: ${params.businessName}`,
+      `Nicho/Segmento: ${params.niche}`,
+      `Cidade/Região: ${params.city || 'Brasil'}`,
+      params.address ? `Endereço: ${params.address}` : '',
+      `Regra estrita: nunca invente métricas falsas, prêmios fictícios ou números de clientes irreais. Foque em proposta de valor clara, agendamento/contato direto pelo WhatsApp, 3 serviços principais, 3 diferenciais objetivos, 1 depoimento realista de cliente local e 2 perguntas frequentes.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const aiRes = await generateGeminiContentResilient(ai, {
+      contents: prompt,
+      preferredModels: ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'],
+      config: {
+        systemInstruction:
+          'Você é um copywriter sênior especializado em landing pages locais no Brasil. Retorne apenas JSON válido no schema solicitado.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: { type: Type.STRING },
+            subheadline: { type: Type.STRING },
+            badgeText: { type: Type.STRING },
+            aboutTitle: { type: Type.STRING },
+            aboutText: { type: Type.STRING },
+            ctaText: { type: Type.STRING },
+            services: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                },
+                required: ['title', 'description'],
+              },
+            },
+            differentials: { type: Type.ARRAY, items: { type: Type.STRING } },
+            testimonials: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  author: { type: Type.STRING },
+                  role: { type: Type.STRING },
+                  quote: { type: Type.STRING },
+                },
+                required: ['author', 'role', 'quote'],
+              },
+            },
+            faq: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  question: { type: Type.STRING },
+                  answer: { type: Type.STRING },
+                },
+                required: ['question', 'answer'],
+              },
+            },
+          },
+          required: [
+            'headline',
+            'subheadline',
+            'badgeText',
+            'aboutTitle',
+            'aboutText',
+            'ctaText',
+            'services',
+            'differentials',
+            'testimonials',
+            'faq',
+          ],
+        },
+      },
+    });
+
+    const parsed = extractJsonObjectFromText(aiRes.text || '') as
+      | Partial<SiteProjectPayload>
+      | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return { payload: fallback, usedAi: false };
+    }
+
+    const services = Array.isArray(parsed.services)
+      ? parsed.services
+          .filter((s) => s && typeof s.title === 'string' && typeof s.description === 'string')
+          .slice(0, 4)
+      : [];
+    const differentials = Array.isArray(parsed.differentials)
+      ? parsed.differentials.filter((d) => typeof d === 'string' && d.trim()).slice(0, 5)
+      : [];
+    const testimonials = Array.isArray(parsed.testimonials)
+      ? parsed.testimonials
+          .filter((t) => t && typeof t.quote === 'string' && t.quote.trim())
+          .slice(0, 2)
+      : [];
+    const faq = Array.isArray(parsed.faq)
+      ? parsed.faq
+          .filter((f) => f && typeof f.question === 'string' && typeof f.answer === 'string')
+          .slice(0, 4)
+      : [];
+
+    const merged: SiteProjectPayload = {
+      headline: (parsed.headline || fallback.headline).trim().slice(0, 180),
+      subheadline: (parsed.subheadline || fallback.subheadline).trim().slice(0, 320),
+      badgeText: (parsed.badgeText || fallback.badgeText).trim().slice(0, 90),
+      aboutTitle: (parsed.aboutTitle || fallback.aboutTitle).trim().slice(0, 140),
+      aboutText: (parsed.aboutText || fallback.aboutText).trim().slice(0, 600),
+      ctaText: (parsed.ctaText || fallback.ctaText).trim().slice(0, 60),
+      services: services.length > 0 ? services : fallback.services,
+      differentials: differentials.length > 0 ? differentials : fallback.differentials,
+      testimonials: testimonials.length > 0 ? testimonials : fallback.testimonials,
+      faq: faq.length > 0 ? faq : fallback.faq,
+      whatsappDisplay: fallback.whatsappDisplay,
+      cityLabel: params.city || fallback.cityLabel,
+    };
+
+    return { payload: merged, usedAi: true };
+  } catch (err) {
+    console.warn('Fallback de copy ativado no Site com IA:', err);
+    return { payload: fallback, usedAi: false };
+  }
+}
+
+interface ProspectedCandidate {
+  name: string;
+  phone: string;
+  address: string;
+  currentWebsite: string;
+  hasWebsite: boolean;
+  sourceUrl: string;
+  notes: string;
+  lat?: number;
+  lng?: number;
+  rating?: number;
+  userRatingCount?: number;
+}
+
+let geminiSearchToolCooldownUntil = 0;
+
+function normalizeCompareText(value: string): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function buildNicheSearchTerms(niche: string): string[] {
+  const norm = normalizeCompareText(niche);
+  const terms: string[] = [];
+  if (/barbear/.test(norm)) terms.push('barbearia', 'barber');
+  else if (/cabeleir|salao|sal[aã]o/.test(norm)) terms.push('cabeleireiro', 'salão de beleza');
+  else if (/odonto|dentist/.test(norm)) terms.push('dentista', 'odontologia');
+  else if (/estetic/.test(norm)) terms.push('clínica de estética', 'estética');
+  else if (/advoc|advog/.test(norm)) terms.push('advocacia', 'advogado');
+  else if (/delivery|restaur|pizz|lanch|hamburg/.test(norm)) terms.push('restaurante', 'pizzaria');
+  else if (/farmac|drogar/.test(norm)) terms.push('farmácia', 'drogaria');
+  else if (/academ|fitness|pilates/.test(norm)) terms.push('academia', 'pilates');
+  else if (/pet|veterin/.test(norm)) terms.push('pet shop', 'veterinário');
+  else if (/imobil|corretor/.test(norm)) terms.push('imobiliária');
+  else if (/mecanic|oficina|auto/.test(norm)) terms.push('oficina mecânica');
+  else if (/contab/.test(norm)) terms.push('contabilidade');
+
+  const rawTrimmed = niche.trim();
+  if (rawTrimmed && !terms.some((t) => normalizeCompareText(t) === norm)) {
+    terms.unshift(rawTrimmed);
+  }
+  return Array.from(new Set(terms)).slice(0, 3);
+}
+
+function haversineDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 6371 * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function normalizeCandidateWebsite(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 300);
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(trimmed)) {
+    return `https://${trimmed}`.slice(0, 300);
+  }
+  return '';
+}
+
+function extractFirstValidBrPhone(rawValues: Array<string | undefined>): string {
+  for (const raw of rawValues) {
+    if (!raw) continue;
+    for (const part of String(raw).split(/[;,/|]+/)) {
+      const digits = sanitizePhoneDigits(part.trim());
+      if (digits.length >= 10 && digits.length <= 14) {
+        return digits;
+      }
+    }
+  }
+  return '';
+}
+
+async function prospectBusinessesFromOpenDirectory(params: {
+  niche: string;
+  city: string;
+  limit: number;
+}): Promise<{ candidates: ProspectedCandidate[]; citations: string[] }> {
+  const safeLimit = Math.min(30, Math.max(3, Math.round(params.limit || 10)));
+  const osmHeaders = {
+    'User-Agent': 'OutvanceSiteStudio/1.0 (+https://outvance.app)',
+    Accept: 'application/json',
+  };
+
+  let geoList: Array<{
+    lat?: string;
+    lon?: string;
+    display_name?: string;
+    name?: string;
+  }> = [];
+
+  try {
+    const geoRes = await fetchWithTimeout(
+      `https://nominatim.openstreetmap.org/search?city=${encodeURIComponent(
+        params.city
+      )}&country=Brazil&format=jsonv2&limit=1`,
+      { headers: osmHeaders },
+      9000
+    );
+    if (geoRes.ok) {
+      geoList = (await geoRes.json()) as typeof geoList;
+    }
+  } catch {
+    // fallback query below
+  }
+
+  if (!Array.isArray(geoList) || geoList.length === 0) {
+    const fallbackGeoRes = await fetchWithTimeout(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(
+        `${params.city}, Brasil`
+      )}&countrycodes=br&format=jsonv2&limit=1`,
+      { headers: osmHeaders },
+      9000
+    ).catch(() => null);
+    if (fallbackGeoRes?.ok) {
+      geoList = (await fallbackGeoRes.json()) as typeof geoList;
+    }
+  }
+
+  const primaryGeo = geoList[0];
+  const centerLat = Number(primaryGeo?.lat);
+  const centerLon = Number(primaryGeo?.lon);
+  if (!Number.isFinite(centerLat) || !Number.isFinite(centerLon)) {
+    throw new BadRequestError(
+      `Não foi possível localizar a cidade "${params.city}" no diretório geográfico. Tente incluir o estado (ex: "${params.city}, SP").`
+    );
+  }
+
+  const cityNorm = normalizeCompareText(params.city.split(/[,|-]/)[0] || params.city);
+  const terms = buildNicheSearchTerms(params.niche);
+
+  interface PhotonFeature {
+    geometry?: { coordinates?: [number, number] };
+    properties?: {
+      osm_type?: string;
+      osm_id?: number;
+      osm_key?: string;
+      osm_value?: string;
+      name?: string;
+      street?: string;
+      housenumber?: string;
+      district?: string;
+      city?: string;
+      county?: string;
+      state?: string;
+      countrycode?: string;
+    };
+  }
+
+  const featureResponses = await Promise.all(
+    terms.map(async (term) => {
+      try {
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(
+          term
+        )}&lat=${centerLat}&lon=${centerLon}&limit=25`;
+        const resp = await fetchWithTimeout(url, { headers: osmHeaders }, 9000);
+        if (!resp.ok) return [] as PhotonFeature[];
+        const json = (await resp.json()) as { features?: PhotonFeature[] };
+        return Array.isArray(json.features) ? json.features : [];
+      } catch {
+        return [] as PhotonFeature[];
+      }
+    })
+  );
+
+  const uniqueFeatures: Array<{
+    osmKeyId: string;
+    osmTypePath: 'node' | 'way' | 'relation';
+    osmId: number;
+    name: string;
+    address: string;
+  }> = [];
+  const seenOsmKeys = new Set<string>();
+  const seenNames = new Set<string>();
+
+  for (const list of featureResponses) {
+    for (const feat of list) {
+      const props = feat.properties || {};
+      const name = String(props.name || '').trim();
+      const osmType = String(props.osm_type || '').toUpperCase();
+      const osmId = Number(props.osm_id || 0);
+      if (!name || !osmId || !['N', 'W', 'R'].includes(osmType)) continue;
+      if (props.countrycode && props.countrycode.toUpperCase() !== 'BR') continue;
+      if (props.osm_key === 'highway' || props.osm_key === 'boundary') continue;
+
+      const coords = feat.geometry?.coordinates;
+      const featLon = Array.isArray(coords) ? Number(coords[0]) : NaN;
+      const featLat = Array.isArray(coords) ? Number(coords[1]) : NaN;
+      const distanceOk =
+        Number.isFinite(featLat) && Number.isFinite(featLon)
+          ? haversineDistanceKm(centerLat, centerLon, featLat, featLon) <= 45
+          : false;
+      const featCityNorm = normalizeCompareText(props.city || props.county || '');
+      const cityMatch = featCityNorm ? featCityNorm.includes(cityNorm) || cityNorm.includes(featCityNorm) : false;
+      if (!distanceOk && !cityMatch) continue;
+
+      const osmKeyId = `${osmType}${osmId}`;
+      const nameKey = normalizeCompareText(name);
+      if (seenOsmKeys.has(osmKeyId) || seenNames.has(nameKey)) continue;
+      seenOsmKeys.add(osmKeyId);
+      seenNames.add(nameKey);
+
+      const osmTypePath: 'node' | 'way' | 'relation' =
+        osmType === 'W' ? 'way' : osmType === 'R' ? 'relation' : 'node';
+      const addressParts = [
+        [props.street, props.housenumber].filter(Boolean).join(', '),
+        props.district,
+        props.city || params.city,
+        props.state,
+      ].filter(Boolean);
+
+      uniqueFeatures.push({
+        osmKeyId,
+        osmTypePath,
+        osmId,
+        name: name.slice(0, 140),
+        address: (addressParts.join(' · ') || params.city).slice(0, 200),
+      });
+    }
+  }
+
+  const maxEnrich = Math.min(40, safeLimit * 2);
+  const toEnrich = uniqueFeatures.slice(0, maxEnrich);
+  const lookupMap = new Map<
+    string,
+    {
+      extratags?: Record<string, string>;
+      address?: Record<string, string>;
+      display_name?: string;
+    }
+  >();
+
+  for (let i = 0; i < toEnrich.length; i += 25) {
+    const batch = toEnrich.slice(i, i + 25);
+    const idsParam = batch.map((b) => b.osmKeyId).join(',');
+    try {
+      const lookupRes = await fetchWithTimeout(
+        `https://nominatim.openstreetmap.org/lookup?osm_ids=${encodeURIComponent(
+          idsParam
+        )}&format=jsonv2&addressdetails=1&extratags=1`,
+        { headers: osmHeaders },
+        9000
+      );
+      if (lookupRes.ok) {
+        const items = (await lookupRes.json()) as Array<{
+          osm_type?: string;
+          osm_id?: number;
+          extratags?: Record<string, string>;
+          address?: Record<string, string>;
+          display_name?: string;
+        }>;
+        for (const item of items) {
+          const prefix =
+            item.osm_type === 'way' ? 'W' : item.osm_type === 'relation' ? 'R' : 'N';
+          if (item.osm_id) {
+            lookupMap.set(`${prefix}${item.osm_id}`, item);
+          }
+        }
+      }
+    } catch {
+      // ignore enrichment timeout and keep Photon attributes
+    }
+  }
+
+  const enrichedCandidates: ProspectedCandidate[] = toEnrich.map((item) => {
+    const details = lookupMap.get(item.osmKeyId);
+    const tags = details?.extratags || {};
+    const addr = details?.address || {};
+
+    const phone = extractFirstValidBrPhone([
+      tags['contact:whatsapp'],
+      tags.whatsapp,
+      tags['contact:phone'],
+      tags.phone,
+      tags['contact:mobile'],
+      tags.mobile,
+    ]);
+
+    const websiteCandidate = normalizeCandidateWebsite(
+      tags.website || tags['contact:website'] || tags.url || ''
+    );
+    const instagram = (tags['contact:instagram'] || tags.instagram || '').trim();
+    const isSocialOnly =
+      Boolean(websiteCandidate) && /instagram\.com|facebook\.com|wa\.me|linktr\.ee/i.test(websiteCandidate);
+    const currentWebsite = isSocialOnly ? '' : websiteCandidate;
+    const hasWebsite = Boolean(currentWebsite);
+
+    const formattedAddress =
+      [
+        [addr.road, addr.house_number].filter(Boolean).join(', '),
+        addr.suburb || addr.neighbourhood || addr.quarter,
+        addr.city || addr.town || addr.municipality || params.city,
+        addr.state,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 200) || item.address;
+
+    const sourceUrl = `https://www.openstreetmap.org/${item.osmTypePath}/${item.osmId}`;
+    const notesParts: string[] = [];
+    if (hasWebsite) {
+      notesParts.push('Site detectado no OpenStreetMap (oportunidade de redesign)');
+    } else if (instagram || isSocialOnly) {
+      notesParts.push('Sem site próprio no diretório (usa apenas rede social)');
+    } else {
+      notesParts.push('Sem site próprio cadastrado no OpenStreetMap');
+    }
+    if (!phone) {
+      notesParts.push('Telefone não cadastrado no OSM — complete antes do disparo');
+    }
+
+    return {
+      name: item.name,
+      phone,
+      address: formattedAddress,
+      currentWebsite,
+      hasWebsite,
+      sourceUrl,
+      notes: notesParts.join(' · ').slice(0, 300),
+    };
+  });
+
+  // Prioritize real entries that have phone numbers and no website yet
+  enrichedCandidates.sort((a, b) => {
+    const scoreA = (a.phone ? 2 : 0) + (!a.hasWebsite ? 1 : 0);
+    const scoreB = (b.phone ? 2 : 0) + (!b.hasWebsite ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  const finalList = enrichedCandidates.slice(0, safeLimit);
+  const citations = finalList.map((c) => c.sourceUrl).filter(Boolean).slice(0, 12);
+
+  return { candidates: finalList, citations };
+}
+
+async function prospectBusinessesWithGoogleMapsPlaces(params: {
+  niche: string;
+  city: string;
+  limit: number;
+}): Promise<{ candidates: ProspectedCandidate[]; citations: string[] }> {
+  const apiKey = (
+    process.env.GOOGLE_MAPS_API_KEY ||
+    process.env.VITE_GOOGLE_MAPS_API_KEY ||
+    ''
+  ).trim();
+  if (!apiKey) {
+    throw new BadRequestError('Chave da API Google Maps não configurada no servidor.');
+  }
+
+  const pageSize = Math.min(20, Math.max(3, Math.round(params.limit || 12)));
+  const fieldMask = [
+    'places.id',
+    'places.displayName',
+    'places.formattedAddress',
+    'places.location',
+    'places.googleMapsUri',
+    'places.nationalPhoneNumber',
+    'places.internationalPhoneNumber',
+    'places.websiteUri',
+    'places.rating',
+    'places.userRatingCount',
+    'places.businessStatus',
+  ].join(',');
+
+  const res = await fetchWithTimeout(
+    'https://places.googleapis.com/v1/places:searchText',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': apiKey,
+        'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+        'X-Goog-FieldMask': fieldMask,
+      },
+      body: JSON.stringify({
+        textQuery: `${params.niche} em ${params.city}, Brasil`,
+        languageCode: 'pt-BR',
+        regionCode: 'BR',
+        pageSize,
+      }),
+    },
+    12000
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    if (res.status === 429) {
+      throw new BadRequestError(
+        'Cota do Google Maps Places API atingida no momento (429). Aguarde ou verifique seu plano do Google Cloud.'
+      );
+    }
+    if (res.status === 403 || res.status === 400) {
+      throw new BadRequestError(
+        `Google Maps Places API recusou a consulta (${res.status}). Verifique se a Places API (New) e a chave estão ativas.`
+      );
+    }
+    throw new BadRequestError(
+      `Falha ao consultar Google Maps (${res.status}): ${errText.slice(0, 160)}`
+    );
+  }
+
+  const json = (await res.json()) as {
+    places?: Array<{
+      id?: string;
+      displayName?: { text?: string };
+      formattedAddress?: string;
+      location?: { latitude?: number; longitude?: number };
+      googleMapsUri?: string;
+      nationalPhoneNumber?: string;
+      internationalPhoneNumber?: string;
+      websiteUri?: string;
+      rating?: number;
+      userRatingCount?: number;
+      businessStatus?: string;
+    }>;
+  };
+
+  const rawPlaces = Array.isArray(json.places) ? json.places : [];
+  const candidates: ProspectedCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const p of rawPlaces) {
+    if (p.businessStatus === 'CLOSED_PERMANENTLY') continue;
+    const cleanName = String(p.displayName?.text || '').trim().slice(0, 140);
+    if (!cleanName) continue;
+    const dedupKey = (p.id || cleanName).toLowerCase();
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const rawPhone = p.internationalPhoneNumber || p.nationalPhoneNumber || '';
+    const phone = normalizePhoneBR(rawPhone);
+    const rawWebsite = normalizeCandidateWebsite(p.websiteUri || '');
+    const isSocialOnly =
+      Boolean(rawWebsite) &&
+      /instagram\.com|facebook\.com|wa\.me|linktr\.ee|api\.whatsapp\.com/i.test(rawWebsite);
+    const currentWebsite = isSocialOnly ? '' : rawWebsite;
+    const hasWebsite = Boolean(currentWebsite);
+    const sourceUrl =
+      (p.googleMapsUri || '').trim() ||
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+        `${cleanName} ${p.formattedAddress || params.city}`
+      )}&query_place_id=${encodeURIComponent(p.id || '')}`;
+
+    const notesParts: string[] = [];
+    if (hasWebsite) {
+      notesParts.push('Possui site no Google Maps (oportunidade de redesign)');
+    } else if (isSocialOnly) {
+      notesParts.push('Usa apenas rede social no Google Maps (sem site próprio)');
+    } else {
+      notesParts.push('Sem site cadastrado no Google Maps');
+    }
+    if (!phone) {
+      notesParts.push(
+        rawPhone ? `Número não compatível com WhatsApp (${rawPhone})` : 'Sem telefone no Google Maps'
+      );
+    }
+
+    candidates.push({
+      name: cleanName,
+      phone,
+      address: String(p.formattedAddress || params.city).trim().slice(0, 200),
+      currentWebsite,
+      hasWebsite,
+      sourceUrl,
+      notes: notesParts.join(' · ').slice(0, 300),
+      lat: typeof p.location?.latitude === 'number' ? p.location.latitude : undefined,
+      lng: typeof p.location?.longitude === 'number' ? p.location.longitude : undefined,
+      rating: typeof p.rating === 'number' ? p.rating : undefined,
+      userRatingCount: typeof p.userRatingCount === 'number' ? p.userRatingCount : undefined,
+    });
+  }
+
+  candidates.sort((a, b) => {
+    const mobileA = a.phone.startsWith('55') && a.phone.length === 13 && a.phone[4] === '9' ? 3 : a.phone ? 2 : 0;
+    const mobileB = b.phone.startsWith('55') && b.phone.length === 13 && b.phone[4] === '9' ? 3 : b.phone ? 2 : 0;
+    const scoreA = mobileA + (!a.hasWebsite ? 1 : 0);
+    const scoreB = mobileB + (!b.hasWebsite ? 1 : 0);
+    return scoreB - scoreA;
+  });
+
+  const citations = candidates.map((c) => c.sourceUrl).filter(Boolean).slice(0, 12);
+  return { candidates, citations };
+}
+
+async function prospectBusinessesWithGemini(params: {
+  niche: string;
+  city: string;
+  limit: number;
+}): Promise<{
+  candidates: ProspectedCandidate[];
+  citations: string[];
+  source: 'google_maps_places' | 'google_search_ai' | 'open_directory';
+}> {
+  const safeLimit = Math.min(30, Math.max(3, Math.round(params.limit || 10)));
+  const hasServerMapsKey = Boolean(
+    (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim()
+  );
+
+  if (hasServerMapsKey) {
+    const gmaps = await prospectBusinessesWithGoogleMapsPlaces({
+      niche: params.niche,
+      city: params.city,
+      limit: safeLimit,
+    });
+    return {
+      candidates: gmaps.candidates,
+      citations: gmaps.citations,
+      source: 'google_maps_places',
+    };
+  }
+
+  if (isGeminiConfigured() && Date.now() >= geminiSearchToolCooldownUntil) {
+    try {
+      const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const prompt = [
+        `Use a busca no Google para encontrar até ${safeLimit} empresas locais reais do nicho "${params.niche}" na cidade "${params.city}", Brasil.`,
+        `Para cada empresa encontrada nos resultados reais, retorne:`,
+        `- name: nome comercial da empresa`,
+        `- phone: telefone/WhatsApp público encontrado nos resultados (apenas dígitos com DDD brasileiro, ex: 5511999999999; se não houver telefone confirmado, deixe string vazia "" — NUNCA invente telefone)`,
+        `- address: bairro ou endereço se disponível`,
+        `- currentWebsite: URL do site oficial se possuir (ou "" se não tiver site próprio)`,
+        `- hasWebsite: boolean indicando se já possui site próprio além de redes sociais`,
+        `- sourceUrl: link da página/perfil encontrado na busca`,
+        `- notes: breve observação (ex: "Possui apenas Instagram/Maps, sem site próprio" ou "Site desatualizado")`,
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              businesses: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    phone: { type: 'string' },
+                    address: { type: 'string' },
+                    currentWebsite: { type: 'string' },
+                    hasWebsite: { type: 'boolean' },
+                    sourceUrl: { type: 'string' },
+                    notes: { type: 'string' },
+                  },
+                  required: [
+                    'name',
+                    'phone',
+                    'address',
+                    'currentWebsite',
+                    'hasWebsite',
+                    'sourceUrl',
+                    'notes',
+                  ],
+                },
+              },
+            },
+            required: ['businesses'],
+          },
+        },
+      });
+
+      const citationUrls: string[] = [];
+      for (const step of interaction.steps || []) {
+        if (step.type === 'model_output' && Array.isArray(step.content)) {
+          for (const block of step.content) {
+            if (block.type === 'text' && Array.isArray(block.annotations)) {
+              for (const ann of block.annotations) {
+                if (ann.type === 'url_citation' && ann.url && /^https?:\/\//i.test(ann.url)) {
+                  if (!citationUrls.includes(ann.url)) citationUrls.push(ann.url);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const parsed = extractJsonObjectFromText(interaction.output_text || '') as {
+        businesses?: Array<Partial<ProspectedCandidate>>;
+      } | null;
+
+      const rawList = Array.isArray(parsed?.businesses) ? parsed!.businesses! : [];
+      const seenNames = new Set<string>();
+      const candidates: ProspectedCandidate[] = [];
+
+      for (const item of rawList) {
+        const cleanName = String(item?.name || '').trim().slice(0, 140);
+        if (!cleanName) continue;
+        const normKey = cleanName.toLowerCase();
+        if (seenNames.has(normKey)) continue;
+        seenNames.add(normKey);
+
+        const phoneDigits = sanitizePhoneDigits(String(item?.phone || ''));
+        const rawWeb = String(item?.currentWebsite || '').trim();
+        const currentWebsite = /^https?:\/\//i.test(rawWeb) ? rawWeb.slice(0, 300) : '';
+        const rawSource = String(item?.sourceUrl || '').trim();
+        const sourceUrl = /^https?:\/\//i.test(rawSource)
+          ? rawSource.slice(0, 500)
+          : citationUrls[candidates.length % Math.max(1, citationUrls.length)] || '';
+
+        candidates.push({
+          name: cleanName,
+          phone: phoneDigits,
+          address: String(item?.address || params.city).trim().slice(0, 200),
+          currentWebsite,
+          hasWebsite: Boolean(item?.hasWebsite && currentWebsite),
+          sourceUrl,
+          notes: String(item?.notes || '').trim().slice(0, 300),
+        });
+        if (candidates.length >= safeLimit) break;
+      }
+
+      if (candidates.length > 0) {
+        return {
+          candidates,
+          citations: citationUrls.slice(0, 12),
+          source: 'google_search_ai',
+        };
+      }
+    } catch (err) {
+      const meta = extractGeminiErrorMeta(err);
+      if (meta.isQuotaExceeded) {
+        geminiSearchToolCooldownUntil = Date.now() + 5 * 60 * 1000;
+        console.warn(
+          'Gemini google_search atingiu cota (429); alternando para diretório aberto OpenStreetMap.'
+        );
+      } else {
+        console.warn('Falha no Gemini google_search; alternando para diretório aberto OpenStreetMap:', err);
+      }
+    }
+  }
+
+  const fallbackDir = await prospectBusinessesFromOpenDirectory({
+    niche: params.niche,
+    city: params.city,
+    limit: safeLimit,
+  });
+  return {
+    candidates: fallbackDir.candidates,
+    citations: fallbackDir.citations,
+    source: 'open_directory',
+  };
+}
+
+async function deliverSiteViaWhatsapp(params: {
+  uid: string;
+  projectId: string;
+  chargeId?: string;
+  baseUrl: string;
+}): Promise<{ sent: boolean; reason?: string; messageId?: string; body: string }> {
+  const [config, project, userInstances] = await Promise.all([
+    getRawSiteStudioConfigForUser(params.uid),
+    getSiteProjectByIdForUser(params.uid, params.projectId),
+    listInstancesForUser(params.uid),
+  ]);
+
+  if (!project) {
+    return { sent: false, reason: 'Projeto de site não encontrado.', body: '' };
+  }
+
+  const encodedSlug = encodeURIComponent(project.slug);
+  const siteUrl = `${params.baseUrl}/site/${encodedSlug}`;
+  const downloadUrl = `${params.baseUrl}/site/${encodedSlug}/download`;
+  const previewUrl = `${params.baseUrl}/site-preview/${encodedSlug}`;
+
+  const body = (
+    config.deliveryMessageTemplate ||
+    'Pagamento confirmado! O site oficial de {empresa} já está publicado em: {site_url} — Pacote HTML: {download_url}'
+  )
+    .replace(/\{\{?\s*nome\s*\}?\}/gi, project.contactName || project.businessName)
+    .replace(/\{\{?\s*empresa\s*\}?\}/gi, project.businessName)
+    .replace(/\{\{?\s*site_url\s*\}?\}/gi, siteUrl)
+    .replace(/\{\{?\s*download_url\s*\}?\}/gi, downloadUrl)
+    .replace(/\{\{?\s*preview_url\s*\}?\}/gi, previewUrl);
+
+  const cleanPhone = sanitizePhoneDigits(project.phone);
+  if (cleanPhone.length < 10) {
+    return { sent: false, reason: 'Projeto sem número de WhatsApp válido.', body };
+  }
+
+  const preferredInst =
+    (project.instanceId &&
+      userInstances.find((i) => i.id === project.instanceId && isInstanceConnectedLive(i))) ||
+    (config.defaultInstanceId &&
+      userInstances.find((i) => i.id === config.defaultInstanceId && isInstanceConnectedLive(i))) ||
+    userInstances.find((i) => isInstanceConnectedLive(i));
+
+  if (!preferredInst) {
+    return {
+      sent: false,
+      reason: 'Nenhuma conexão WhatsApp conectada para entrega automática.',
+      body,
+    };
+  }
+
+  const outcome = await runWithInstanceLock(preferredInst.id, () =>
+    dispatchRealWhatsAppOnServer({
+      instance: preferredInst,
+      phone: cleanPhone,
+      message: body,
+      simulateTyping: true,
+    })
+  );
+
+  await createMessageLogForUser(params.uid, {
+    instanceId: preferredInst.id,
+    leadId: project.leadId || 'site_delivery',
+    campaignId: project.campaignId || 'site_studio',
+    leadName: project.contactName || project.businessName,
+    phone: cleanPhone,
+    direction: 'outbound',
+    body,
+    status: outcome.ok ? 'sent' : 'failed',
+    errorMessage: outcome.ok ? '' : outcome.error || 'Falha no envio da entrega.',
+    externalId: outcome.messageId || '',
+  }).catch(() => null);
+
+  if (outcome.ok) {
+    await incrementInstanceSentToday(params.uid, preferredInst.id).catch(() => {});
+    if (params.chargeId) {
+      await markPixChargePaidForUser({
+        uid: params.uid,
+        chargeId: params.chargeId,
+        deliveredViaWhatsapp: true,
+      }).catch(() => null);
+    }
+    return { sent: true, messageId: outcome.messageId, body };
+  }
+
+  return {
+    sent: false,
+    reason: outcome.error || 'Erro ao enviar entrega no WhatsApp.',
+    body,
+  };
+}
+
 export function createApiApp(): express.Express {
   const app = express();
 
@@ -3064,7 +6269,7 @@ export function createApiApp(): express.Express {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Webhook-Token');
     }
     if (req.method === 'OPTIONS') {
       return res.status(204).end();
@@ -3140,16 +6345,79 @@ export function createApiApp(): express.Express {
     }
   }
 
-  function requireAdmin(
+  async function requireEscalaPlan(
     req: AuthRequest,
     res: express.Response,
     next: express.NextFunction
   ) {
-    const email = (req.user?.email || '').trim().toLowerCase();
-    if (!req.user || email !== ADMIN_EMAIL) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ ok: false, error: 'Autenticação necessária.' });
+      }
+      const summary = await getUserSummaryByUid(req.user.uid);
+      if (!summary || summary.plan !== 'escala') {
+        return res.status(403).json({
+          ok: false,
+          planUpgradeRequired: true,
+          requiredPlan: 'escala',
+          error: ESCALA_REQUIRED_MESSAGE,
+        });
+      }
+      return next();
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao verificar assinatura do Plano Escala.');
+    }
+  }
+
+  async function requireAdmin(
+    req: AuthRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ ok: false, error: 'Autenticação necessária.' });
+      }
+      const email = (req.user.email || '').trim().toLowerCase();
+      if (isAdminEmail(email)) {
+        return next();
+      }
+      const state = await getUserAccessState(req.user.uid, email);
+      if (state.role === 'admin' && state.accessStatus === 'approved') {
+        return next();
+      }
       return res.status(403).json({
         ok: false,
-        error: 'Acesso exclusivo do administrador proprietário.',
+        error: 'Acesso exclusivo de administradores autorizados.',
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao verificar permissão de administrador.');
+    }
+  }
+
+  function requireLegalProcessExclusive(
+    req: AuthRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) {
+    if (!isLegalProcessExclusiveUser(req.user?.email)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Este módulo de Consulta Processual (DataJud) é exclusivo de uma conta autorizada.',
+      });
+    }
+    return next();
+  }
+
+  function requireSiteStudioExclusive(
+    req: AuthRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) {
+    if (!isSiteStudioExclusiveUser(req.user?.email)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Este módulo Site com IA é exclusivo da conta autorizada.',
       });
     }
     return next();
@@ -3443,7 +6711,11 @@ export function createApiApp(): express.Express {
       const email = req.user!.email || 'user@outvance.app';
       const name = typeof req.user!.name === 'string' ? req.user!.name : undefined;
       const data = await getSaaSBootstrapData(uid, email, name);
-      return res.json({ ok: true, ...data });
+      return res.json({
+        ok: true,
+        ...data,
+        instances: projectLiveInstancesState(data.instances),
+      });
     } catch (err) {
       return sendRouteError(res, err, 'Falha ao carregar workspace SaaS.');
     }
@@ -3494,7 +6766,7 @@ export function createApiApp(): express.Express {
         gatewayUrl: body.gatewayUrl || '',
         gatewayApiKey: body.gatewayApiKey || '',
         gatewayInstanceName: body.gatewayInstanceName || '',
-        dailyLimit: body.dailyLimit ?? 120,
+        dailyLimit: 0,
       });
       return res.status(201).json({ ok: true, instance });
     } catch (err) {
@@ -3605,6 +6877,28 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.post('/api/saas/leads/normalize-phones', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const result = await normalizeLeadPhonesForUser(req.user!.uid);
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao padronizar números dos leads.');
+    }
+  });
+
+  app.patch('/api/saas/leads/:id/phone', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const { phone } = (req.body || {}) as { phone?: string };
+      const lead = await updateLeadPhoneForUser(req.user!.uid, req.params.id, String(phone || ''));
+      if (!lead) {
+        return res.status(404).json({ ok: false, error: 'Lead não encontrado.' });
+      }
+      return res.json({ ok: true, lead });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao atualizar telefone do lead.');
+    }
+  });
+
   app.patch('/api/saas/leads/:id/stage', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const { stage, lastContactIso } = req.body as { stage: string; lastContactIso?: string };
@@ -3632,6 +6926,17 @@ export function createApiApp(): express.Express {
 
   app.post('/api/saas/campaigns', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
+      if (req.body?.aiAgentEnabled) {
+        const summary = await getUserSummaryByUid(req.user!.uid);
+        if (!summary || summary.plan !== 'escala') {
+          return res.status(403).json({
+            ok: false,
+            planUpgradeRequired: true,
+            requiredPlan: 'escala',
+            error: ESCALA_REQUIRED_MESSAGE,
+          });
+        }
+      }
       const campaign = await createCampaignForUser(req.user!.uid, req.body);
       return res.status(201).json({ ok: true, campaign });
     } catch (err) {
@@ -3653,17 +6958,67 @@ export function createApiApp(): express.Express {
 
   app.patch('/api/saas/campaigns/:id/ai-agent', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
+      const uid = req.user!.uid;
       const { aiAgentEnabled, aiAgentId } = req.body as {
         aiAgentEnabled?: boolean;
         aiAgentId?: string;
       };
-      const campaign = await updateCampaignAIAgentForUser(req.user!.uid, req.params.id, {
+      if (Boolean(aiAgentEnabled)) {
+        const summary = await getUserSummaryByUid(req.user!.uid);
+        if (!summary || summary.plan !== 'escala') {
+          return res.status(403).json({
+            ok: false,
+            planUpgradeRequired: true,
+            requiredPlan: 'escala',
+            error: ESCALA_REQUIRED_MESSAGE,
+          });
+        }
+      }
+      const campaign = await updateCampaignAIAgentForUser(uid, req.params.id, {
         aiAgentEnabled: Boolean(aiAgentEnabled),
         aiAgentId: aiAgentId || '',
       });
       if (!campaign) {
         return res.status(404).json({ ok: false, error: 'Campanha não encontrada.' });
       }
+
+      if (campaign.aiAgentEnabled && campaign.aiAgentId) {
+        const [agentObj, sentContacts] = await Promise.all([
+          getAgentByIdForUser(uid, campaign.aiAgentId),
+          listSentContactsForCampaignForUser(uid, campaign.id),
+        ]);
+        if (agentObj) {
+          for (const contact of sentContacts) {
+            const existingSess = await findLeadSessionByPhone(uid, contact.phone);
+            if (
+              existingSess &&
+              ['opted_out', 'converted', 'human_takeover', 'awaiting_authorization'].includes(
+                existingSess.status
+              )
+            ) {
+              continue;
+            }
+            await upsertLeadSessionForUser(uid, {
+              leadId: contact.leadId || 'direct',
+              phone: contact.phone,
+              leadName: contact.leadName || contact.phone,
+              companyName: contact.leadName || contact.phone,
+              businessSegment: '',
+              campaignId: campaign.id,
+              campaignName: campaign.name,
+              agentId: agentObj.id,
+              agentName: agentObj.name,
+              instanceId: contact.instanceId || campaign.instanceId,
+              originTemplateId: contact.templateId,
+              originTemplateName: contact.templateName,
+              originTemplateBody: contact.templateBody,
+              status: 'active',
+              commercialStatus: 'Agente IA ativado na campanha',
+            }).catch(() => {});
+          }
+        }
+      }
+
       return res.json({ ok: true, campaign });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao atualizar agente de IA da campanha.');
@@ -3723,7 +7078,8 @@ export function createApiApp(): express.Express {
       if (!campaign) {
         return res.status(404).json({ ok: false, error: 'Campanha não encontrada.' });
       }
-      const items = await listCampaignQueueItemsForUser(uid, req.params.id, 1000);
+      const requestedLimit = Math.min(10000, Math.max(50, Number(req.query.limit) || 10000));
+      const items = await listCampaignQueueItemsForUser(uid, req.params.id, requestedLimit);
       return res.json({ ok: true, campaign, items });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao consultar fila da campanha.');
@@ -3745,24 +7101,34 @@ export function createApiApp(): express.Express {
       if (existing.mode === 'real') {
         const hasConnected =
           existing.instanceId === 'auto_rotate'
-            ? userInstances.some(
-                (i) =>
-                  (i.engine === 'baileys_native'
-                    ? baileysSessions.get(i.id)?.status === 'connected'
-                    : Boolean(i.gatewayUrl && i.gatewayInstanceName))
-              )
-            : userInstances.some(
-                (i) =>
-                  i.id === existing.instanceId &&
-                  (i.engine === 'baileys_native'
-                    ? baileysSessions.get(i.id)?.status === 'connected'
-                    : Boolean(i.gatewayUrl && i.gatewayInstanceName))
-              );
+            ? userInstances.some((i) => isInstanceConnectedLive(i))
+            : userInstances.some((i) => i.id === existing.instanceId && isInstanceConnectedLive(i));
         if (!hasConnected) {
           return res.status(409).json({
             ok: false,
-            error: 'Conecte o WhatsApp vinculado via QR Code antes de iniciar o disparo.',
+            error: 'Conecte e ative o WhatsApp vinculado antes de iniciar o disparo.',
           });
+        }
+      }
+
+      if (existing.aiAgentEnabled) {
+        const userAgents = await listAgentsForUser(uid);
+        const chosen =
+          (existing.aiAgentId && userAgents.find((a) => a.id === existing.aiAgentId)) ||
+          userAgents.find((a) => a.enabled && !a.pausedManually) ||
+          userAgents.find((a) => !a.pausedManually) ||
+          userAgents[0] ||
+          null;
+        if (chosen) {
+          if (!chosen.enabled || chosen.pausedManually) {
+            await updateAgentForUser(uid, chosen.id, { enabled: true }).catch(() => null);
+          }
+          if (existing.aiAgentId !== chosen.id) {
+            await updateCampaignAIAgentForUser(uid, existing.id, {
+              aiAgentEnabled: true,
+              aiAgentId: chosen.id,
+            }).catch(() => null);
+          }
         }
       }
 
@@ -3835,19 +7201,8 @@ export function createApiApp(): express.Express {
         const userInstances = await listInstancesForUser(uid);
         const hasConnected =
           existing.instanceId === 'auto_rotate'
-            ? userInstances.some(
-                (i) =>
-                  (i.engine === 'baileys_native'
-                    ? baileysSessions.get(i.id)?.status === 'connected'
-                    : Boolean(i.gatewayUrl && i.gatewayInstanceName))
-              )
-            : userInstances.some(
-                (i) =>
-                  i.id === existing.instanceId &&
-                  (i.engine === 'baileys_native'
-                    ? baileysSessions.get(i.id)?.status === 'connected'
-                    : Boolean(i.gatewayUrl && i.gatewayInstanceName))
-              );
+            ? userInstances.some((i) => isInstanceConnectedLive(i))
+            : userInstances.some((i) => i.id === existing.instanceId && isInstanceConnectedLive(i));
         if (!hasConnected) {
           return res.status(409).json({
             ok: false,
@@ -3858,6 +7213,14 @@ export function createApiApp(): express.Express {
 
       const queuedCampaign = await buildOrRefreshCampaignQueueForUser(uid, existing.id);
       if (!queuedCampaign || (queuedCampaign.pendingCount || 0) === 0) {
+        const existingQueue = await listCampaignQueueItemsForUser(uid, existing.id, 1);
+        if (existingQueue.length === 0) {
+          return res.status(400).json({
+            ok: false,
+            error:
+              'Nenhum contato elegível encontrado na fila (verifique o estágio e nicho selecionados ou importe novos contatos).',
+          });
+        }
         const completed = await updateCampaignControlStateForUser(uid, existing.id, {
           status: 'concluida',
           pauseReason: '',
@@ -3882,6 +7245,64 @@ export function createApiApp(): express.Express {
       return res.json({ ok: true, campaign: resumed || queuedCampaign });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao retomar campanha.');
+    }
+  });
+
+  app.post('/api/saas/campaigns/:id/retry-failed', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const existing = await getCampaignByIdForUser(uid, req.params.id);
+      if (!existing) {
+        return res.status(404).json({ ok: false, error: 'Campanha não encontrada.' });
+      }
+      if (existing.status === 'em_execucao') {
+        return res.status(400).json({ ok: false, error: 'A campanha já está em execução.' });
+      }
+      if (existing.mode === 'real') {
+        const userInstances = await listInstancesForUser(uid);
+        const hasConnected =
+          existing.instanceId === 'auto_rotate'
+            ? userInstances.some((i) => isInstanceConnectedLive(i))
+            : userInstances.some((i) => i.id === existing.instanceId && isInstanceConnectedLive(i));
+        if (!hasConnected) {
+          return res.status(409).json({
+            ok: false,
+            error: 'Conecte o WhatsApp vinculado antes de reenviar as mensagens com falha.',
+          });
+        }
+      }
+
+      const { requeuedCount, campaign: refreshed } = await retryFailedQueueItemsForCampaign(
+        uid,
+        existing.id
+      );
+      if (requeuedCount === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Não há mensagens com falha ou rejeição pendentes para reenvio nesta campanha.',
+        });
+      }
+
+      const restarted = await updateCampaignControlStateForUser(uid, existing.id, {
+        status: 'em_execucao',
+        pauseReason: '',
+        accountHealthStatus: 'healthy',
+        consecutiveFailures: 0,
+        pausedAt: null,
+        completedAt: null,
+      });
+
+      setImmediate(() => {
+        runControlledCampaignWorker(uid, existing.id).catch(() => {});
+      });
+
+      return res.json({
+        ok: true,
+        requeuedCount,
+        campaign: restarted || refreshed,
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao reenviar contatos com falha.');
     }
   });
 
@@ -4026,7 +7447,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.post('/api/saas/templates/:id/approve', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/templates/:id/approve', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const approved = await approvePendingTemplateForUser(req.user!.uid, req.params.id);
       if (!approved) {
@@ -4047,7 +7468,7 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.post('/api/saas/templates/ai-suggest', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/templates/ai-suggest', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return res.status(503).json({
@@ -4087,10 +7508,10 @@ export function createApiApp(): express.Express {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
 
-      const prompt = `Analise os dados reais das campanhas de WhatsApp B2B da operação e gere exatamente 2 variações novas e naturais de modelos de mensagem comercial para aguardar aprovação do administrador.
+      const prompt = `Analise os dados reais das campanhas de WhatsApp da operação e gere exatamente 2 variações novas e naturais de modelos de mensagem comercial para aguardar aprovação do administrador.
 
 CATEGORIA FOCO: ${body.focusCategory || 'Abordagem inicial'}
-OBJETIVO SOLICITADO: ${body.objective || 'Aumentar taxa de resposta natural e avanço para venda de sites profissionais'}
+OBJETIVO SOLICITADO: ${body.objective || 'Aumentar taxa de resposta natural e avanço para conversão ou agendamento'}
 
 MODELOS COM MELHOR DESEMPENHO REAL ATÉ AGORA:
 ${topContext || '(Ainda sem envios registrados na base — utilize melhores práticas consultivas B2B sem tom robótico)'}
@@ -4171,7 +7592,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/automations', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/automations', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const rule = await createAutomationForUser(req.user!.uid, req.body);
       return res.status(201).json({ ok: true, rule });
@@ -4180,7 +7601,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.put('/api/saas/automations/:id', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.put('/api/saas/automations/:id', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const rule = await updateAutomationForUser(req.user!.uid, req.params.id, req.body);
       if (!rule) {
@@ -4192,7 +7613,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.patch('/api/saas/automations/:id/toggle', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.patch('/api/saas/automations/:id/toggle', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const { enabled } = req.body as { enabled: boolean };
       const rule = await toggleAutomationForUser(req.user!.uid, req.params.id, Boolean(enabled));
@@ -4205,7 +7626,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.delete('/api/saas/automations/:id', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.delete('/api/saas/automations/:id', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       await deleteAutomationForUser(req.user!.uid, req.params.id);
       return res.json({ ok: true });
@@ -4214,7 +7635,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/automation-logs', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/automation-logs', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const result = await recordAutomationExecutionForUser(req.user!.uid, req.body);
       return res.status(201).json({ ok: true, ...result });
@@ -4227,40 +7648,53 @@ REGRAS OBRIGATÓRIAS:
   // AI Agents, Isolated Lead Sessions, Human Control & Metrics Endpoints
   // =========================================================================
 
-  app.get('/api/saas/ai/workspace', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.get('/api/saas/ai/workspace', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const email = req.user!.email || 'user@outvance.app';
-      const data = await getSaaSBootstrapData(uid, email);
+      const data = await getAiWorkspaceSyncData(uid);
       return res.json({
         ok: true,
-        leads: data.leads,
-        campaigns: data.campaigns,
-        messages: data.messages,
-        aiAgents: data.aiAgents,
-        aiLeadSessions: data.aiLeadSessions,
-        aiAgentErrors: data.aiAgentErrors,
-        agentNotices: data.agentNotices,
-        leadAiConfigs: data.leadAiConfigs,
-        leadDecisionLogs: data.leadDecisionLogs,
+        ...data,
+        instances: projectLiveInstancesState(data.instances),
       });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao sincronizar sessões do agente IA.');
     }
   });
 
-  app.post('/api/saas/ai/agents', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/agents', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const body = req.body as {
         name: string;
         companyName?: string;
         specialty: string;
+        agentCategory?: string;
+        businessNiche?: string;
+        targetAudience?: string;
         pricingCatalog: string;
+        knowledgeBase?: string;
+        objectionPlaybook?: string;
+        closingGoal?: string;
+        forbiddenTopics?: string;
+        pricePolicyMode?: string;
         systemGuidelines?: string;
+        responseLength?: string;
+        maxReplyChars?: number;
+        maxSentences?: number;
+        maxQuestionsPerReply?: number;
+        toneOfVoice?: string;
+        useEmojis?: boolean;
+        responseDelayMinSec?: number;
+        responseDelayMaxSec?: number;
+        debounceSeconds?: number;
+        simulateTyping?: boolean;
+        autoReplyMode?: string;
+        businessHoursStart?: number;
+        businessHoursEnd?: number;
         enabled?: boolean;
       };
       if (!body.name?.trim() || !body.pricingCatalog?.trim()) {
-        return res.status(400).json({ ok: false, error: 'Nome e preços/condições são obrigatórios.' });
+        return res.status(400).json({ ok: false, error: 'Nome e catálogo/treinamento são obrigatórios.' });
       }
       const agent = await createAgentForUser(req.user!.uid, body);
       return res.status(201).json({ ok: true, agent });
@@ -4269,7 +7703,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.patch('/api/saas/ai/agents/:id', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.patch('/api/saas/ai/agents/:id', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const agent = await updateAgentForUser(req.user!.uid, req.params.id, req.body);
       if (!agent) {
@@ -4350,7 +7784,7 @@ REGRAS OBRIGATÓRIAS:
     }
   }
 
-  app.patch('/api/saas/ai/sessions/:id/control', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.patch('/api/saas/ai/sessions/:id/control', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const actorName = req.user!.email || 'Responsável';
@@ -4491,25 +7925,119 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/sessions/by-phone/takeover', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.patch('/api/saas/ai/sessions/:id/agent', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const { phone } = req.body as { phone?: string };
-      if (!phone) return res.json({ ok: true, session: null });
-      const existing = await findLeadSessionByPhone(uid, phone);
+      const body = (req.body || {}) as { agentId?: unknown };
+      const requestedAgentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+      if (!requestedAgentId) {
+        return res.status(400).json({ ok: false, error: 'Selecione um agente válido para a conversa.' });
+      }
+
+      const existing = await getLeadSessionByIdForUser(uid, req.params.id);
+      if (!existing) {
+        return res.status(404).json({ ok: false, error: 'Sessão não encontrada.' });
+      }
+
+      let agent = await getAgentByIdForUser(uid, requestedAgentId);
+      if (!agent) {
+        return res.status(404).json({ ok: false, error: 'Agente de IA não encontrado.' });
+      }
+      if (!agent.enabled) {
+        const updatedAgent = await updateAgentForUser(uid, agent.id, { enabled: true });
+        if (updatedAgent) agent = updatedAgent;
+      }
+
+      const session = await updateLeadSessionAgentForUser(uid, existing.id, agent.id, agent.name);
+      await createLeadDecisionLogForUser(uid, {
+        leadId: existing.leadId,
+        sessionId: existing.id,
+        phone: existing.phone,
+        eventType: 'agent_resumed',
+        title: `Agente da conversa alterado para "${agent.name}"`,
+        description: `Operador selecionou o agente "${agent.name}" no Inbox para atender ${existing.leadName || existing.phone}.`,
+        actorUid: uid,
+        actorName: req.user!.email || 'Operador',
+      }).catch(() => {});
+
+      return res.json({ ok: true, session, agent });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao alterar agente da conversa.');
+    }
+  });
+
+  app.post('/api/saas/ai/sessions/by-phone/takeover', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const { phone, createIfMissing = false, leadId = '', leadName = '', instanceId = '' } =
+        (req.body || {}) as {
+          phone?: string;
+          createIfMissing?: boolean;
+          leadId?: string;
+          leadName?: string;
+          instanceId?: string;
+        };
+      const cleanPhone = sanitizePhoneDigits(phone || '');
+      if (!cleanPhone) return res.json({ ok: true, session: null });
+
+      const existing = await findLeadSessionByPhone(uid, cleanPhone);
+      if (!existing) {
+        if (!createIfMissing) {
+          return res.json({ ok: true, session: null });
+        }
+        const [matchedLead, originCampaign, originOutbound] = await Promise.all([
+          findLeadByPhoneForUser(uid, cleanPhone),
+          findOriginCampaignForPhone(uid, cleanPhone, leadId),
+          findOriginOutboundMessageForPhone(uid, cleanPhone, leadId),
+        ]);
+        const created = await upsertLeadSessionForUser(uid, {
+          leadId: matchedLead?.id || (leadId && leadId !== 'direct' ? leadId : 'direct_inbox'),
+          phone: cleanPhone,
+          leadName: matchedLead?.name || leadName || cleanPhone,
+          companyName: matchedLead?.company || leadName || cleanPhone,
+          businessSegment: matchedLead?.role || '',
+          campaignId: originCampaign?.id || '',
+          campaignName: originCampaign?.name || 'Atendimento Manual (Inbox)',
+          agentId: originCampaign?.aiAgentId || '',
+          agentName: 'Atendimento Humano',
+          instanceId: instanceId || originOutbound?.instanceId || '',
+          originTemplateId: originOutbound?.templateId || '',
+          originTemplateName: originOutbound?.templateName || '',
+          originTemplateBody: originOutbound?.body || '',
+          status: 'human_takeover',
+          commercialState: 'atendimento_humano',
+          commercialStatus: 'Atendimento humano assumido pelo Inbox',
+          handoffAlertActive: false,
+          handoffAcknowledgedAt: new Date(),
+        });
+        if (created) {
+          await createLeadDecisionLogForUser(uid, {
+            leadId: created.leadId,
+            sessionId: created.id,
+            phone: created.phone,
+            eventType: 'human_takeover',
+            title: 'Conversa assumida manualmente via Inbox',
+            description: `Responsável assumiu manualmente a conversa com ${created.leadName || created.phone}.`,
+            actorUid: uid,
+            actorName: req.user!.email || 'Responsável',
+          }).catch(() => {});
+        }
+        return res.json({ ok: true, session: created });
+      }
+
       if (
-        !existing ||
-        (existing.status !== 'active' &&
-          existing.status !== 'awaiting_authorization' &&
-          existing.status !== 'transferred' &&
-          !existing.handoffAlertActive)
+        !createIfMissing &&
+        existing.status !== 'active' &&
+        existing.status !== 'awaiting_authorization' &&
+        existing.status !== 'transferred' &&
+        !existing.handoffAlertActive
       ) {
-        return res.json({ ok: true, session: existing || null });
+        return res.json({ ok: true, session: existing });
       }
       const updated = await updateLeadSessionControlForUser(uid, existing.id, {
         status: 'human_takeover',
         commercialState: 'atendimento_humano',
-        commercialStatus: 'Humano assumiu pelo Inbox',
+        commercialStatus: 'Atendimento humano assumido pelo Inbox',
         handoffAlertActive: false,
         handoffAcknowledgedAt: new Date(),
       });
@@ -4519,7 +8047,7 @@ REGRAS OBRIGATÓRIAS:
         phone: existing.phone,
         eventType: 'human_takeover',
         title: 'Atendimento humano assumido via Inbox',
-        description: `Responsável enviou mensagem manual; agente pausado para ${existing.leadName || existing.phone}.`,
+        description: `Responsável assumiu manualmente a conversa com ${existing.leadName || existing.phone}.`,
         actorUid: uid,
         actorName: req.user!.email || 'Responsável',
       }).catch(() => {});
@@ -4529,7 +8057,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/sessions/bulk-control', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/sessions/bulk-control', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const { action } = req.body as { action?: 'pause_all' | 'resume_all' };
       if (action === 'pause_all') {
@@ -4556,7 +8084,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/sessions/activate-responded', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/sessions/activate-responded', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const { agentId: requestedAgentId, replyPendingNow = true } = (req.body || {}) as {
@@ -4574,7 +8102,7 @@ REGRAS OBRIGATÓRIAS:
       if (!agent) {
         return res.status(400).json({
           ok: false,
-          error: 'Nenhum agente de IA cadastrado. Cadastre ou ative o Closer de Sites primeiro.',
+          error: 'Nenhum agente de IA cadastrado. Cadastre ou ative um agente primeiro.',
         });
       }
       if (!agent.enabled) {
@@ -4705,7 +8233,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/sessions/:id/reply-now', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/sessions/:id/reply-now', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const existing = await getLeadSessionByIdForUser(uid, req.params.id);
@@ -4776,7 +8304,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/sessions/enter-conversation', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/sessions/enter-conversation', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const {
@@ -4961,7 +8489,7 @@ REGRAS OBRIGATÓRIAS:
     }
   });
 
-  app.post('/api/saas/ai/screenshot-coach', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/ai/screenshot-coach', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return res.status(503).json({
@@ -5044,11 +8572,19 @@ REGRAS OBRIGATÓRIAS:
       const agentProfile = {
         id: selectedAgent?.id || 'default',
         name: selectedAgent?.name || 'Consultor Outvance',
-        companyName: selectedAgent?.companyName || 'Outvance',
-        specialty: selectedAgent?.specialty || 'Vendas consultivas pelo WhatsApp',
+        companyName: selectedAgent?.companyName || 'Minha Empresa',
+        agentCategory: selectedAgent?.agentCategory || 'vendas_diretas',
+        businessNiche: selectedAgent?.businessNiche || 'Produtos e Serviços em Geral',
+        targetAudience: selectedAgent?.targetAudience || '',
+        specialty: selectedAgent?.specialty || 'Vendas e atendimento consultivo pelo WhatsApp',
         pricingCatalog:
           selectedAgent?.pricingCatalog ||
           'Use apenas valores e condições informados pelo usuário ou autorizados comercialmente.',
+        knowledgeBase: selectedAgent?.knowledgeBase || '',
+        objectionPlaybook: selectedAgent?.objectionPlaybook || '',
+        closingGoal: selectedAgent?.closingGoal || '',
+        forbiddenTopics: selectedAgent?.forbiddenTopics || '',
+        pricePolicyMode: selectedAgent?.pricePolicyMode || 'catalog_open',
         systemGuidelines:
           selectedAgent?.systemGuidelines ||
           'Responda de forma natural, consultiva, objetiva e ética para WhatsApp.',
@@ -5068,12 +8604,15 @@ REGRAS OBRIGATÓRIAS:
         ]);
 
         const activeAuth = (existingSession?.activeAuthorization || '').trim();
+        const hasLeadPriceOverride =
+          leadConfig.closingStrategy.priceDisclosureMode === 'present_configured_price' &&
+          leadConfig.standardPrice > 0;
         const canPresentPrice =
-          (leadConfig.closingStrategy.priceDisclosureMode === 'present_configured_price' &&
-            leadConfig.standardPrice > 0) ||
+          hasLeadPriceOverride ||
           /pre[çc]o|valor|or[çc]amento|proposta|desconto|parcel|pagamento|condi[çc]|r\$|\d{2,}/i.test(
             activeAuth
-          );
+          ) ||
+          agentProfile.pricePolicyMode === 'catalog_open';
 
         const resolvedName =
           (body.leadName || '').trim() ||
@@ -5089,7 +8628,7 @@ REGRAS OBRIGATÓRIAS:
         leadContextText = `CONTEXTO DO LEAD VINCULADO NO INBOX:
 - Contato: ${resolvedName} (${cleanPhone})
 - Empresa: ${resolvedCompany}
-- Serviço de interesse: ${leadConfig.interestedService || agentProfile.specialty}
+- Serviço / Interesse: ${leadConfig.interestedService || agentProfile.specialty}
 ${matchedLead?.notes ? `- Notas do lead: ${matchedLead.notes.slice(0, 400)}` : ''}`;
 
         if (isolatedHistory.length > 0) {
@@ -5106,12 +8645,15 @@ ${matchedLead?.notes ? `- Notas do lead: ${matchedLead.notes.slice(0, 400)}` : '
             .join('\n')}`;
         }
 
-        priceContextRule = canPresentPrice
+        priceContextRule = hasLeadPriceOverride
           ? `REGRAS DE PREÇO DESTE LEAD:
 - Valor padrão autorizado: R$ ${leadConfig.standardPrice.toFixed(2)} (faixa R$ ${(leadConfig.minAuthorizedBudget || leadConfig.standardPrice).toFixed(2)} a R$ ${(leadConfig.maxAuthorizedBudget || leadConfig.standardPrice).toFixed(2)})
-- Pagamento autorizado: ${leadConfig.authorizedPaymentTerms || 'PIX ou Cartão'} | Parcelamento: ${leadConfig.installmentLimit || 'Até 3x sem juros'}
+- Pagamento autorizado: ${leadConfig.authorizedPaymentTerms || 'PIX ou Cartão'} | Parcelamento: ${leadConfig.installmentLimit || 'Conforme catálogo'}
 - Negociação: ${leadConfig.allowNegotiation ? `Permitida até ${leadConfig.maxDiscountPercent}%` : 'Não oferecer desconto sem autorização'}`
-          : `REGRAS DE PREÇO DESTE LEAD:
+          : canPresentPrice
+            ? `REGRAS DE PREÇO DO AGENTE:
+- O agente está autorizado a informar preços, planos e condições cadastrados no catálogo/treinamento abaixo.`
+            : `REGRAS DE PREÇO DESTE LEAD:
 - Preço NÃO está liberado automaticamente para este contato no momento. Se o cliente pediu preço no print, valorize o diagnóstico/benefício ou oriente o humano antes de fechar valor sem autorização, sem inventar preços.`;
       } else if (body.leadName || body.companyName) {
         leadContextText = `CONTEXTO INFORMADO:
@@ -5120,25 +8662,35 @@ ${matchedLead?.notes ? `- Notas do lead: ${matchedLead.notes.slice(0, 400)}` : '
 
       const extraNote = (body.extraNote || '').trim().slice(0, 800);
 
-      const systemInstruction = `Você é ${agentProfile.name}, consultor(a) comercial da ${agentProfile.companyName}.
+      const agentBehavior = resolveAgentBehaviorConfig(selectedAgent);
+      const roleMeta = getAgentCategoryInstruction(agentProfile.agentCategory);
+
+      const systemInstruction = `Você é ${agentProfile.name}, atuando como ${roleMeta.roleTitle} da empresa ${agentProfile.companyName}.
 O usuário está com o WhatsApp desconectado/fora do ar no momento e enviou um ou mais prints (capturas de tela) da conversa com o cliente para saber EXATAMENTE o que responder agora manualmente.
 
-ESPECIALIDADE DO AGENTE:
-${agentProfile.specialty}
+CLASSIFICAÇÃO & NICHO:
+- Papel do agente: ${roleMeta.roleTitle} (${roleMeta.missionRule})
+- Nicho / Segmento: ${agentProfile.businessNiche}
+- Especialidade: ${agentProfile.specialty}
+${agentProfile.targetAudience ? `- Público-alvo: ${agentProfile.targetAudience}` : ''}
+${agentProfile.closingGoal ? `- Objetivo final: ${agentProfile.closingGoal}` : ''}
 
-CATÁLOGO / ESCOPO E REFERÊNCIA DE PREÇOS DO AGENTE:
+CATÁLOGO / OFERTAS E CONDIÇÕES DO AGENTE:
 ${agentProfile.pricingCatalog}
+${agentProfile.knowledgeBase ? `\nBASE DE CONHECIMENTO DA EMPRESA:\n${agentProfile.knowledgeBase}` : ''}
+${agentProfile.objectionPlaybook ? `\nTREINAMENTO DE OBJEÇÕES & FAQ:\n${agentProfile.objectionPlaybook}` : ''}
+${agentProfile.systemGuidelines ? `\nDIRETRIZES DO AGENTE:\n${agentProfile.systemGuidelines}` : ''}
+${agentProfile.forbiddenTopics ? `\nO QUE NUNCA DIZER:\n${agentProfile.forbiddenTopics}` : ''}
 
-DIRETRIZES DO AGENTE:
-${agentProfile.systemGuidelines}
+${buildWhatsAppStyleBlock(agentBehavior)}
 
 ${priceContextRule ? `${priceContextRule}\n` : ''}REGRAS DE ANÁLISE DE PRINT E RESPOSTA:
 1. Leia com precisão todas as mensagens visíveis no(s) print(s), diferenciando o que o CLIENTE disse (geralmente balões à esquerda) do que o VENDEDOR/VOCÊ disse (geralmente balões à direita).
 2. Se houver múltiplos prints, considere a sequência cronológica completa.
 3. Transcreva ou resuma com fidelidade o que o cliente disse no(s) print(s) em "clientTranscript".
-4. Gere em "suggestedReply" uma mensagem pronta para copiar e colar no WhatsApp: natural, humana, em português do Brasil, direta (1 a 3 frases curtas, máximo 1 pergunta de condução), mantendo coerência total com a personalidade, escopo e valores reais do agente ${agentProfile.name}.
+4. Gere em "suggestedReply" uma mensagem pronta para copiar e colar no WhatsApp obedecendo rigorosamente o limite de ${agentBehavior.maxReplyChars} caracteres e ${agentBehavior.maxSentences} frase(s).
 5. Nunca invente preços, descontos, garantias ou prazos que não constem nas instruções acima. Se o print estiver ilegível ou cortado, aponte isso claramente em "strategySummary" e dê a melhor abordagem segura possível.
-6. Em "alternativeReplies", forneça exatamente 2 variações curtas úteis (ex: "Mais direta" e "Mais consultiva").`;
+6. Em "alternativeReplies", forneça exatamente 2 variações curtas úteis (ex: "Mais direta" e "Mais consultiva"), também curtas e sem textão.`;
 
       const userPrompt = `Analise o(s) print(s) anexo(s) desta conversa de WhatsApp e me diga o que eu devo responder ao cliente agora.
 ${leadContextText ? `\n${leadContextText}` : ''}
@@ -5184,7 +8736,7 @@ Retorne apenas JSON válido seguindo o schema.`;
               },
               suggestedReply: {
                 type: Type.STRING,
-                description: 'Mensagem principal pronta para copiar e enviar no WhatsApp.',
+                description: `Mensagem curta para WhatsApp (máximo ${agentBehavior.maxReplyChars} caracteres e ${agentBehavior.maxSentences} frase(s)).`,
               },
               alternativeReplies: {
                 type: Type.ARRAY,
@@ -5197,7 +8749,7 @@ Retorne apenas JSON válido seguindo o schema.`;
                     },
                     message: {
                       type: Type.STRING,
-                      description: 'Texto alternativo pronto para WhatsApp.',
+                      description: `Texto alternativo curto para WhatsApp (máximo ${agentBehavior.maxReplyChars} caracteres).`,
                     },
                   },
                   required: ['label', 'message'],
@@ -5234,10 +8786,15 @@ Retorne apenas JSON válido seguindo o schema.`;
             .filter((alt) => typeof alt?.message === 'string' && alt.message.trim().length > 0)
             .slice(0, 3)
             .map((alt, idx) => ({
-              label: (alt.label || `Opção ${idx + 2}`).trim(),
-              message: (alt.message || '').trim(),
+              label: (alt.label || `Opção ${idx + 1}`).trim(),
+              message: enforceWhatsAppConciseness(alt.message || '', agentBehavior),
             }))
         : [];
+
+      const cleanedSuggestedReply = enforceWhatsAppConciseness(
+        parsed.suggestedReply || '',
+        agentBehavior
+      );
 
       return res.json({
         ok: true,
@@ -5250,7 +8807,7 @@ Retorne apenas JSON válido seguindo o schema.`;
           clientTranscript: (parsed.clientTranscript || '').trim(),
           detectedStage: (parsed.detectedStage || 'Análise de print').trim(),
           strategySummary: (parsed.strategySummary || '').trim(),
-          suggestedReply: (parsed.suggestedReply || '').trim(),
+          suggestedReply: cleanedSuggestedReply || (parsed.suggestedReply || '').trim(),
           alternativeReplies: alternatives,
         },
       });
@@ -5266,7 +8823,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.post('/api/saas/inbox/sync', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/inbox/sync', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const email = req.user!.email || 'user@outvance.app';
@@ -5332,7 +8889,7 @@ Retorne apenas JSON válido seguindo o schema.`;
   // Avisos Inteligentes, Orçamento por Lead & Histórico de Decisões
   // =========================================================================
 
-  app.get('/api/saas/notices', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.get('/api/saas/notices', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const notices = await listAgentNoticesForUser(req.user!.uid);
       return res.json({ ok: true, notices });
@@ -5341,7 +8898,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.post('/api/saas/notices/:id/authorize', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/notices/:id/authorize', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const actorName = req.user!.email || 'Responsável';
@@ -5527,7 +9084,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.post('/api/saas/notices/:id/reject', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/notices/:id/reject', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const actorName = req.user!.email || 'Responsável';
@@ -5561,7 +9118,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.post('/api/saas/notices/:id/takeover', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/saas/notices/:id/takeover', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const actorName = req.user!.email || 'Responsável';
@@ -5626,7 +9183,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.get('/api/saas/leads/:leadId/ai-config', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.get('/api/saas/leads/:leadId/ai-config', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const phone = typeof req.query.phone === 'string' ? req.query.phone : '';
@@ -5641,7 +9198,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.put('/api/saas/leads/:leadId/ai-config', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.put('/api/saas/leads/:leadId/ai-config', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const actorName = req.user!.email || 'Responsável';
@@ -5683,7 +9240,7 @@ Retorne apenas JSON válido seguindo o schema.`;
     }
   });
 
-  app.get('/api/saas/leads/:leadId/decisions', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.get('/api/saas/leads/:leadId/decisions', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
       const phone = typeof req.query.phone === 'string' ? req.query.phone : '';
@@ -5711,6 +9268,18 @@ Retorne apenas JSON válido seguindo o schema.`;
         return res.status(403).json({ ok: false, error: 'Acesso negado a esta instância.' });
       }
       const session = await startBaileysSession(instanceId, pairingPhone);
+
+      const waitDeadline = Date.now() + 3800;
+      while (
+        Date.now() < waitDeadline &&
+        !session.qrDataUrl &&
+        !session.pairingCode &&
+        session.status !== 'connected' &&
+        session.status !== 'error'
+      ) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
       return res.json({
         ok: true,
         status: session.status,
@@ -5753,7 +9322,7 @@ Retorne apenas JSON válido seguindo o schema.`;
           pairingCode: null,
           phoneNumber: '',
           pushName: '',
-          lastError: '',
+          lastError: owned.lastError || '',
           inboundMessages: inbound,
         });
       }
@@ -5785,15 +9354,25 @@ Retorne apenas JSON válido seguindo o schema.`;
         return res.status(403).json({ ok: false, error: 'Acesso negado a esta instância.' });
       }
       const session = baileysSessions.get(instanceId);
-      if (session?.socket) {
-        try {
-          await session.socket.logout();
-        } catch {
-          // ignore if already closed
+      if (session) {
+        session.manuallyDisconnected = true;
+        clearBaileysReconnectTimer(session);
+        if (session.socket) {
+          try {
+            await session.socket.logout();
+          } catch {
+            // ignore if already closed
+          }
+          closeSocketSafely(session.socket);
         }
-        closeSocketSafely(session.socket);
       }
       baileysSessions.delete(instanceId);
+      await updateInstanceConnectionStatusById(instanceId, {
+        status: 'disconnected',
+        phoneNumber: '',
+        pushName: '',
+        lastError: '',
+      }).catch(() => {});
       try {
         fs.rmSync(path.join(SESSIONS_ROOT, instanceId), { recursive: true, force: true });
       } catch {
@@ -5808,23 +9387,42 @@ Retorne apenas JSON válido seguindo o schema.`;
   // 4. External Unofficial API Gateway Connect (Evolution API / WPPConnect / Z-API)
   app.post('/api/whatsapp/gateway/connect', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
-      const { engine, gatewayUrl, gatewayApiKey, gatewayInstanceName, pairingPhone } = req.body as {
-        engine: EngineType;
-        gatewayUrl: string;
-        gatewayApiKey: string;
-        gatewayInstanceName: string;
+      const { instanceId, engine, gatewayUrl, gatewayApiKey, gatewayInstanceName, pairingPhone } = req.body as {
+        instanceId?: string;
+        engine?: EngineType;
+        gatewayUrl?: string;
+        gatewayApiKey?: string;
+        gatewayInstanceName?: string;
         pairingPhone?: string;
       };
-      if (!gatewayUrl || !gatewayInstanceName) {
+
+      const owned = instanceId ? await getInstanceForUser(req.user!.uid, instanceId) : null;
+      if (instanceId && !owned) {
+        return res.status(403).json({ ok: false, error: 'Acesso negado a esta instância.' });
+      }
+
+      const effectiveEngine = (engine || owned?.engine || 'evolution_api') as EngineType;
+      const effectiveUrl = gatewayUrl || owned?.gatewayUrl || '';
+      const effectiveInstName = gatewayInstanceName || owned?.gatewayInstanceName || '';
+      const effectiveApiKey =
+        gatewayApiKey || (owned ? getDecryptedInstanceSecrets(owned).accessToken : '') || '';
+
+      if (!effectiveUrl || !effectiveInstName) {
         return res.status(400).json({ ok: false, error: 'URL do gateway e nome da instância são obrigatórios.' });
       }
       const result = await connectExternalGateway({
-        engine,
-        gatewayUrl,
-        gatewayApiKey: gatewayApiKey || '',
-        gatewayInstanceName,
+        engine: effectiveEngine,
+        gatewayUrl: effectiveUrl,
+        gatewayApiKey: effectiveApiKey,
+        gatewayInstanceName: effectiveInstName,
         pairingPhone,
       });
+      if (owned) {
+        await updateInstanceConnectionStatusById(owned.id, {
+          status: result.status,
+          lastError: '',
+        }).catch(() => {});
+      }
       return res.json({ ok: true, ...result });
     } catch (err) {
       return res.status(502).json({
@@ -5838,18 +9436,36 @@ Retorne apenas JSON válido seguindo o schema.`;
   app.post('/api/whatsapp/gateway/status', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     try {
       const { instanceId, engine, gatewayUrl, gatewayApiKey, gatewayInstanceName } = req.body as {
-        instanceId: string;
-        engine: EngineType;
-        gatewayUrl: string;
-        gatewayApiKey: string;
-        gatewayInstanceName: string;
+        instanceId?: string;
+        engine?: EngineType;
+        gatewayUrl?: string;
+        gatewayApiKey?: string;
+        gatewayInstanceName?: string;
       };
+
+      const owned = instanceId ? await getInstanceForUser(req.user!.uid, instanceId) : null;
+      if (instanceId && !owned) {
+        return res.status(403).json({ ok: false, error: 'Acesso negado a esta instância.' });
+      }
+
+      const effectiveEngine = (engine || owned?.engine || 'evolution_api') as EngineType;
+      const effectiveUrl = gatewayUrl || owned?.gatewayUrl || '';
+      const effectiveInstName = gatewayInstanceName || owned?.gatewayInstanceName || '';
+      const effectiveApiKey =
+        gatewayApiKey || (owned ? getDecryptedInstanceSecrets(owned).accessToken : '') || '';
+
       const result = await queryExternalGatewayStatus({
-        engine,
-        gatewayUrl,
-        gatewayApiKey: gatewayApiKey || '',
-        gatewayInstanceName,
+        engine: effectiveEngine,
+        gatewayUrl: effectiveUrl,
+        gatewayApiKey: effectiveApiKey,
+        gatewayInstanceName: effectiveInstName,
       });
+      if (owned && result.status !== owned.status) {
+        await updateInstanceConnectionStatusById(owned.id, {
+          status: result.status,
+          lastError: '',
+        }).catch(() => {});
+      }
       const inbound = instanceId ? inboundQueues.get(instanceId) || [] : [];
       if (instanceId && inbound.length > 0) {
         inboundQueues.set(instanceId, []);
@@ -5946,12 +9562,17 @@ Retorne apenas JSON válido seguindo o schema.`;
       if (!owned) {
         return res.status(403).json({ ok: false, error: 'Acesso negado a esta instância.' });
       }
-      const quota = await checkDailyQuotaForUser(req.user!.uid);
-      if (!quota.allowed) {
-        return res.status(403).json({
+      if (owned.pausedManually) {
+        return res.status(409).json({
           ok: false,
-          quotaExceeded: true,
-          error: `Cota diária do plano atingida (${quota.used}/${quota.limit} mensagens). Faça upgrade na aba Plano & SaaS.`,
+          error: `A conexão "${owned.name}" está pausada manualmente. Retome-a antes de enviar.`,
+        });
+      }
+      const secControls = await getOrCreateSecurityControls(req.user!.uid).catch(() => null);
+      if (secControls?.emergencyPauseAll) {
+        return res.status(409).json({
+          ok: false,
+          error: 'Parada global de emergência ativa. Libere antes de enviar mensagens.',
         });
       }
       const cleanPhone = sanitizePhoneDigits(phone || '');
@@ -5970,71 +9591,109 @@ Retorne apenas JSON válido seguindo o schema.`;
       }
 
       if (engine === 'baileys_native') {
-        const session = baileysSessions.get(instanceId);
-        if (!session || session.status !== 'connected' || !session.socket) {
-          return res.status(409).json({
-            ok: false,
-            error: 'Instância Baileys não está conectada no servidor. Leia o QR Code antes de enviar.',
-          });
-        }
-
-        const resolved = await resolveWhatsAppTargetJid({
-          socket: session.socket,
-          instanceId,
-          cleanPhone,
-        });
-        if (!resolved.ok) {
-          return res.status(404).json({ ok: false, error: resolved.error });
-        }
-
-        const { targetJid, resolvedPhone } = resolved;
-
-        if (simulateTyping) {
-          try {
-            await session.socket.sendPresenceUpdate('composing', targetJid);
-            const typingMs = Math.min(3500, Math.max(1200, message.trim().length * 35));
-            await new Promise((r) => setTimeout(r, typingMs));
-            await session.socket.sendPresenceUpdate('paused', targetJid);
-          } catch {
-            // Presence update is best-effort; never block message delivery
+        const lockOutcome = await runWithInstanceLock(instanceId, async () => {
+          const session = baileysSessions.get(instanceId);
+          if (!session || session.status !== 'connected' || !session.socket) {
+            return {
+              httpStatus: 409,
+              body: {
+                ok: false,
+                error: 'Instância Baileys não está conectada no servidor. Leia o QR Code antes de enviar.',
+              },
+            };
           }
-        }
 
-        const sent = await session.socket.sendMessage(targetJid, { text: message.trim() });
-        if (!sent || !sent.key?.id) {
-          return res.status(502).json({
-            ok: false,
-            error: 'WhatsApp não confirmou o envio da mensagem. Tente reconectar o aparelho.',
+          const resolved = await resolveWhatsAppTargetJid({
+            socket: session.socket,
+            instanceId,
+            cleanPhone,
           });
-        }
-        phoneToReplyJid.set(`${instanceId}:${resolvedPhone}`, targetJid);
-        if (targetJid.endsWith('@s.whatsapp.net')) {
-          cachePhoneToLidMapping(session.socket, targetJid, resolvedPhone).catch(() => {});
-        }
-        return res.json({
-          ok: true,
-          messageId: sent.key.id,
-          jid: targetJid,
+          if (!resolved.ok) {
+            return { httpStatus: 404, body: { ok: false, error: resolved.error } };
+          }
+
+          const { targetJid, resolvedPhone } = resolved;
+
+          if (simulateTyping) {
+            try {
+              await session.socket.sendPresenceUpdate('composing', targetJid);
+              const typingMs = Math.min(3500, Math.max(1200, message.trim().length * 35));
+              await new Promise((r) => setTimeout(r, typingMs));
+              await session.socket.sendPresenceUpdate('paused', targetJid);
+            } catch {
+              // Presence update is best-effort; never block message delivery
+            }
+          }
+
+          const sent = await Promise.race([
+            session.socket.sendMessage(targetJid, { text: message.trim() }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Tempo limite excedido ao enviar pelo WhatsApp (timeout).')), 20_000)
+            ),
+          ]);
+          if (!sent || !sent.key?.id) {
+            return {
+              httpStatus: 502,
+              body: {
+                ok: false,
+                error: 'WhatsApp não confirmou o envio da mensagem. Tente reconectar o aparelho.',
+              },
+            };
+          }
+          if (sent.message && session.recentMessages) {
+            if (session.recentMessages.size >= 400) {
+              const oldestKey = session.recentMessages.keys().next().value;
+              if (oldestKey) session.recentMessages.delete(oldestKey);
+            }
+            session.recentMessages.set(sent.key.id, sent.message);
+          }
+          phoneToReplyJid.set(`${instanceId}:${resolvedPhone}`, targetJid);
+          if (targetJid.endsWith('@s.whatsapp.net')) {
+            cachePhoneToLidMapping(session.socket, targetJid, resolvedPhone).catch(() => {});
+          }
+          return {
+            httpStatus: 200,
+            body: {
+              ok: true,
+              messageId: sent.key.id,
+              jid: targetJid,
+            },
+          };
         });
+        return res.status(lockOutcome.httpStatus).json(lockOutcome.body);
       }
 
-      if (!gatewayUrl || !gatewayInstanceName) {
+      const effectiveGatewayUrl = gatewayUrl || owned.gatewayUrl;
+      const effectiveGatewayInstance = gatewayInstanceName || owned.gatewayInstanceName;
+      const effectiveGatewayKey =
+        gatewayApiKey || getDecryptedInstanceSecrets(owned).accessToken || '';
+
+      if (!effectiveGatewayUrl || !effectiveGatewayInstance) {
         return res.status(400).json({ ok: false, error: 'Configuração do gateway externo incompleta.' });
       }
 
-      const result = await sendViaExternalGateway({
-        engine,
-        gatewayUrl,
-        gatewayApiKey: gatewayApiKey || '',
-        gatewayInstanceName,
-        phone: cleanPhone,
-        message: message.trim(),
-      });
+      const result = await runWithInstanceLock(instanceId, async () =>
+        sendViaExternalGateway({
+          engine,
+          gatewayUrl: effectiveGatewayUrl,
+          gatewayApiKey: effectiveGatewayKey,
+          gatewayInstanceName: effectiveGatewayInstance,
+          phone: cleanPhone,
+          message: message.trim(),
+        })
+      );
       return res.json({ ok: true, ...result });
     } catch (err) {
-      return res.status(500).json({
+      const classified = classifyWhatsAppTransportError(err);
+      const status =
+        classified.category === 'rate_limited'
+          ? 429
+          : classified.category === 'auth_logged_out'
+            ? 401
+            : 500;
+      return res.status(status).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Erro ao enviar mensagem via WhatsApp.',
+        error: classified.message || 'Erro ao enviar mensagem via WhatsApp.',
       });
     }
   });
@@ -6042,7 +9701,7 @@ Retorne apenas JSON válido seguindo o schema.`;
   // =========================================================================
   // AI CLOSER ELITE — Especialista em Fechamento, Objeções e Simulação (Gemini)
   // =========================================================================
-  app.post('/api/ai/objection-coach', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+  app.post('/api/ai/objection-coach', requireAuth, requireApproved, requireEscalaPlan, async (req: AuthRequest, res) => {
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
       return res.status(503).json({
@@ -6356,6 +10015,1350 @@ Entregue em português do Brasil:
     }
   });
 
+  // =========================================================================
+  // Exclusive Legal Process Concierge & DataJud API Routes
+  // =========================================================================
+
+  app.get(
+    '/api/saas/legal-process/state',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const [config, clients, consultations] = await Promise.all([
+          getLegalProcessConfigForUser(uid),
+          listLegalClientsForUser(uid),
+          listLegalConsultationsForUser(uid),
+        ]);
+        return res.json({
+          ok: true,
+          config: {
+            ...config,
+            datajudConfigured: Boolean((process.env.DATAJUD_API_KEY || '').trim()),
+          },
+          clients,
+          consultations,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao carregar módulo processual.');
+      }
+    }
+  );
+
+  app.patch(
+    '/api/saas/legal-process/config',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as {
+          enabled?: boolean;
+          instanceId?: string;
+          sheetUrl?: string;
+          autoSyncOnMessage?: boolean;
+        };
+
+        let sheetProvider: string | undefined;
+        if (typeof body.sheetUrl === 'string' && body.sheetUrl.trim()) {
+          const check = isSafeCloudSheetUrl(body.sheetUrl.trim());
+          if (!check.valid) {
+            return res.status(400).json({ ok: false, error: check.reason || 'URL inválida.' });
+          }
+          sheetProvider = check.provider || 'google_sheets';
+        } else if (typeof body.sheetUrl === 'string' && body.sheetUrl.trim() === '') {
+          sheetProvider = 'manual';
+        }
+
+        const updated = await upsertLegalProcessConfigForUser(uid, {
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          ...(body.instanceId !== undefined ? { instanceId: String(body.instanceId) } : {}),
+          ...(body.sheetUrl !== undefined ? { sheetUrl: body.sheetUrl.trim() } : {}),
+          ...(sheetProvider !== undefined ? { sheetProvider } : {}),
+          ...(body.autoSyncOnMessage !== undefined
+            ? { autoSyncOnMessage: Boolean(body.autoSyncOnMessage) }
+            : {}),
+        });
+
+        return res.json({
+          ok: true,
+          config: {
+            ...updated,
+            datajudConfigured: Boolean((process.env.DATAJUD_API_KEY || '').trim()),
+          },
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao salvar configuração processual.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/legal-process/sync-sheet',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as { sheetUrl?: string };
+        const result = await syncCloudSpreadsheetForUser(uid, body.sheetUrl);
+        const [config, clients] = await Promise.all([
+          getLegalProcessConfigForUser(uid),
+          listLegalClientsForUser(uid),
+        ]);
+        if (!result.ok) {
+          return res.status(400).json({
+            ok: false,
+            error: result.error || result.statusMessage,
+            config: {
+              ...config,
+              datajudConfigured: Boolean((process.env.DATAJUD_API_KEY || '').trim()),
+            },
+            clients,
+          });
+        }
+        return res.json({
+          ok: true,
+          importedCount: result.importedCount,
+          message: result.statusMessage,
+          config: {
+            ...config,
+            datajudConfigured: Boolean((process.env.DATAJUD_API_KEY || '').trim()),
+          },
+          clients,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao sincronizar planilha na nuvem.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/legal-process/clients',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as {
+          id?: string;
+          clientName?: string;
+          cpf?: string;
+          processNumber?: string;
+          tribunal?: string;
+        };
+        const client = await upsertLegalClientForUser(uid, {
+          id: body.id,
+          clientName: body.clientName || '',
+          cpf: body.cpf || '',
+          processNumber: body.processNumber || '',
+          tribunal: body.tribunal || '',
+          source: 'manual',
+        });
+        const clients = await listLegalClientsForUser(uid);
+        return res.json({ ok: true, client, clients });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao salvar cliente processual.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/legal-process/clients/import',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as { csvText?: string; replaceAll?: boolean };
+        const rows = parseSpreadsheetCsv(body.csvText || '');
+        if (rows.length === 0) {
+          return res.status(400).json({
+            ok: false,
+            error:
+              'Nenhuma linha válida encontrada. Use as 4 colunas: Nome do Cliente, CPF (11 dígitos), Número do Processo (CNJ) e Tribunal (ex: TRT2, TRT15, TST).',
+          });
+        }
+        const importedCount = await replaceOrUpsertSyncedLegalClientsForUser(
+          uid,
+          rows,
+          'csv_import',
+          Boolean(body.replaceAll)
+        );
+        const clients = await listLegalClientsForUser(uid);
+        return res.json({ ok: true, importedCount, clients });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao importar planilha CSV.');
+      }
+    }
+  );
+
+  app.delete(
+    '/api/saas/legal-process/clients/:id',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        await deleteLegalClientForUser(uid, req.params.id);
+        const clients = await listLegalClientsForUser(uid);
+        return res.json({ ok: true, clients });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao remover registro da planilha.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/legal-process/simulate',
+    requireAuth,
+    requireApproved,
+    requireLegalProcessExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const email = req.user!.email || '';
+        const body = (req.body || {}) as {
+          action?: 'message' | 'close_session';
+          phone?: string;
+          senderName?: string;
+          message?: string;
+        };
+        const cleanPhone = sanitizePhoneDigits(body.phone || '5511999990001') || '5511999990001';
+
+        if (body.action === 'close_session') {
+          const existing = await findLeadSessionByPhone(uid, cleanPhone);
+          if (existing) {
+            await updateLeadSessionControlForUser(uid, existing.id, {
+              status: 'closed',
+              commercialStatus: 'Atendimento encerrado pelo operador',
+              handoffAlertActive: false,
+              handoffAlertReason: '',
+            });
+            await updateLeadSessionLegalStateForUser(uid, existing.id, 'idle', '');
+          }
+          return res.json({
+            ok: true,
+            closed: true,
+            message:
+              'Atendimento marcado como encerrado. Se o cliente enviar nova mensagem, o robô reativará automaticamente.',
+          });
+        }
+
+        const msgText = (body.message || '').trim();
+        if (!msgText) {
+          return res.status(400).json({ ok: false, error: 'Digite uma mensagem para testar.' });
+        }
+
+        const result = await runLegalProcessConciergeInbound({
+          ownerUid: uid,
+          ownerEmail: email,
+          phone: cleanPhone,
+          senderName: (body.senderName || 'Cliente Teste').trim(),
+          body: msgText,
+          simulateOnly: true,
+        });
+
+        const consultations = await listLegalConsultationsForUser(uid);
+        return res.json({
+          ok: true,
+          result,
+          consultations,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao executar simulação do fluxo processual.');
+      }
+    }
+  );
+
+  // ============================================================================
+  // Site com IA + Prospecção + Cobrança Pix + Entrega Automática
+  // ============================================================================
+  app.get('/api/saas/site-studio/state', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const baseUrl = resolveServerBaseUrl(req);
+      const [config, projects, charges, metrics] = await Promise.all([
+        getSiteStudioConfigForUser(uid),
+        listSiteProjectsForUser(uid),
+        listSitePixChargesForUser(uid),
+        computeSiteStudioMetrics(uid),
+      ]);
+      return res.json({
+        ok: true,
+        config,
+        webhookUrl: `${baseUrl}/api/public/pix-webhook/${encodeURIComponent(uid)}`,
+        projects,
+        charges,
+        metrics,
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao carregar módulo Site com IA.');
+    }
+  });
+
+  app.patch('/api/saas/site-studio/config', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const baseUrl = resolveServerBaseUrl(req);
+      const config = await updateSiteStudioConfigForUser(uid, req.body || {});
+      return res.json({
+        ok: true,
+        config,
+        webhookUrl: `${baseUrl}/api/public/pix-webhook/${encodeURIComponent(uid)}`,
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao salvar configurações Pix e entrega.');
+    }
+  });
+
+  app.post('/api/saas/site-studio/prospect', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const body = (req.body || {}) as {
+        niche?: string;
+        city?: string;
+        limit?: number;
+        saveToWorkspace?: boolean;
+      };
+      const niche = (body.niche || '').trim();
+      const city = (body.city || '').trim();
+      if (!niche || !city) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Informe o nicho e a cidade para buscar empresas reais.',
+        });
+      }
+
+      const config = await getSiteStudioConfigForUser(uid);
+      const requestedLimit = Math.min(
+        30,
+        Math.max(3, Number(body.limit) || config.dailyProspectLimit || 15)
+      );
+
+      const { candidates, citations, source } = await prospectBusinessesWithGemini({
+        niche,
+        city,
+        limit: requestedLimit,
+      });
+
+      let savedLeadsCount = 0;
+      const createdProjects: Awaited<ReturnType<typeof createSiteProjectForUser>>[] = [];
+
+      if (body.saveToWorkspace) {
+        const existingProjects = await listSiteProjectsForUser(uid);
+        const existingTails = new Set(
+          existingProjects.map((p) => sanitizePhoneDigits(p.phone).slice(-8)).filter((t) => t.length === 8)
+        );
+        const existingNames = new Set(
+          existingProjects.map((p) => `${p.businessName.toLowerCase()}::${p.city.toLowerCase()}`)
+        );
+
+        const candidatesWithPhones = candidates.filter((c) => c.phone.length >= 10);
+        let insertedLeadsMap = new Map<string, string>();
+        if (candidatesWithPhones.length > 0) {
+          const bulkRes = await bulkCreateLeadsForUser(
+            uid,
+            candidatesWithPhones.map((c) => ({
+              name: c.name,
+              phone: c.phone,
+              company: c.name,
+              role: niche,
+              city,
+              niche,
+              mapsUrl: c.sourceUrl,
+              notes: c.notes || c.address,
+            })),
+            niche
+          );
+          savedLeadsCount = bulkRes.insertedCount;
+          for (const l of bulkRes.leads) {
+            insertedLeadsMap.set(sanitizePhoneDigits(l.phone).slice(-8), l.id);
+          }
+        }
+
+        for (const c of candidates) {
+          const tail = sanitizePhoneDigits(c.phone).slice(-8);
+          const nameKey = `${c.name.toLowerCase()}::${city.toLowerCase()}`;
+          if ((tail.length === 8 && existingTails.has(tail)) || existingNames.has(nameKey)) {
+            continue;
+          }
+          const created = await createSiteProjectForUser(uid, {
+            leadId: tail.length === 8 ? insertedLeadsMap.get(tail) || '' : '',
+            businessName: c.name,
+            contactName: c.name,
+            phone: c.phone,
+            niche,
+            city,
+            address: c.address,
+            currentWebsite: c.currentWebsite,
+            sourceUrl: c.sourceUrl,
+            priceBrl: config.defaultPriceBrl,
+            status: 'rascunho',
+          });
+          createdProjects.push(created);
+          if (tail.length === 8) existingTails.add(tail);
+          existingNames.add(nameKey);
+        }
+      }
+
+      const [projects, metrics] = await Promise.all([
+        listSiteProjectsForUser(uid),
+        computeSiteStudioMetrics(uid),
+      ]);
+
+      return res.json({
+        ok: true,
+        source,
+        notice:
+          source === 'google_maps_places'
+            ? 'Resultados oficiais carregados direto do Google Maps Places API.'
+            : source === 'open_directory'
+              ? 'Resultados carregados via Diretório Aberto (OpenStreetMap). Confira ou complete os números de WhatsApp antes de importar.'
+              : '',
+        candidates,
+        citations,
+        savedLeadsCount,
+        createdCount: createdProjects.length,
+        projects,
+        metrics,
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao prospectar empresas no nicho informado.');
+    }
+  });
+
+  app.post('/api/saas/site-studio/import-leads', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const body = (req.body || {}) as {
+        leadIds?: string[];
+        niche?: string;
+        candidates?: Array<{
+          name: string;
+          phone?: string;
+          address?: string;
+          currentWebsite?: string;
+          sourceUrl?: string;
+          notes?: string;
+        }>;
+        nicheLabel?: string;
+        cityLabel?: string;
+      };
+
+      const [config, existingProjects, allLeads] = await Promise.all([
+        getSiteStudioConfigForUser(uid),
+        listSiteProjectsForUser(uid),
+        listLeadsForSiteStudioImport(uid),
+      ]);
+
+      const existingLeadIds = new Set(existingProjects.map((p) => p.leadId).filter(Boolean));
+      const existingTails = new Set(
+        existingProjects.map((p) => sanitizePhoneDigits(p.phone).slice(-8)).filter((t) => t.length === 8)
+      );
+      const existingNames = new Set(
+        existingProjects.map((p) => `${p.businessName.toLowerCase()}::${p.city.toLowerCase()}`)
+      );
+
+      let createdCount = 0;
+      let savedLeadsCount = 0;
+
+      // Mode A: import selected prospected candidates from search results
+      if (Array.isArray(body.candidates) && body.candidates.length > 0) {
+        const niche = (body.nicheLabel || body.niche || 'Negócios Locais').trim();
+        const city = (body.cityLabel || '').trim();
+        const withPhones = body.candidates.filter((c) => sanitizePhoneDigits(c.phone || '').length >= 10);
+        const leadMap = new Map<string, string>();
+
+        if (withPhones.length > 0) {
+          const bulkRes = await bulkCreateLeadsForUser(
+            uid,
+            withPhones.map((c) => ({
+              name: c.name,
+              phone: sanitizePhoneDigits(c.phone || ''),
+              company: c.name,
+              role: niche,
+              city,
+              niche,
+              mapsUrl: c.sourceUrl || '',
+              notes: c.notes || c.address || '',
+            })),
+            niche
+          );
+          savedLeadsCount = bulkRes.insertedCount;
+          for (const l of bulkRes.leads) {
+            leadMap.set(sanitizePhoneDigits(l.phone).slice(-8), l.id);
+          }
+        }
+
+        for (const c of body.candidates.slice(0, 50)) {
+          const cleanName = (c.name || '').trim();
+          if (!cleanName) continue;
+          const digits = sanitizePhoneDigits(c.phone || '');
+          const tail = digits.slice(-8);
+          const nameKey = `${cleanName.toLowerCase()}::${city.toLowerCase()}`;
+          if ((tail.length === 8 && existingTails.has(tail)) || existingNames.has(nameKey)) {
+            continue;
+          }
+          await createSiteProjectForUser(uid, {
+            leadId: tail.length === 8 ? leadMap.get(tail) || '' : '',
+            businessName: cleanName,
+            contactName: cleanName,
+            phone: digits,
+            niche,
+            city,
+            address: c.address || city,
+            currentWebsite: c.currentWebsite || '',
+            sourceUrl: c.sourceUrl || '',
+            priceBrl: config.defaultPriceBrl,
+            status: 'rascunho',
+          });
+          createdCount += 1;
+          if (tail.length === 8) existingTails.add(tail);
+          existingNames.add(nameKey);
+        }
+      } else {
+        // Mode B: import from existing CRM leads
+        const targetIdSet = Array.isArray(body.leadIds) && body.leadIds.length > 0
+          ? new Set(body.leadIds)
+          : null;
+
+        const filtered = allLeads
+          .filter((l) => {
+            if (l.stage === 'descartado') return false;
+            if (targetIdSet && !targetIdSet.has(l.id)) return false;
+            if (body.niche && body.niche !== 'todos' && (l.niche || 'Geral') !== body.niche) {
+              return false;
+            }
+            return true;
+          })
+          .slice(0, 50);
+
+        for (const l of filtered) {
+          if (existingLeadIds.has(l.id)) continue;
+          const tail = sanitizePhoneDigits(l.phone).slice(-8);
+          if (tail.length === 8 && existingTails.has(tail)) continue;
+          await createSiteProjectForUser(uid, {
+            leadId: l.id,
+            businessName: (l.company || l.name).trim(),
+            contactName: l.name.trim(),
+            phone: l.phone,
+            niche: l.niche || l.role || 'Negócios Locais',
+            city: l.city || '',
+            sourceUrl: l.mapsUrl || '',
+            priceBrl: config.defaultPriceBrl,
+            status: 'rascunho',
+          });
+          createdCount += 1;
+          existingLeadIds.add(l.id);
+          if (tail.length === 8) existingTails.add(tail);
+        }
+      }
+
+      const [projects, metrics] = await Promise.all([
+        listSiteProjectsForUser(uid),
+        computeSiteStudioMetrics(uid),
+      ]);
+
+      return res.json({
+        ok: true,
+        createdCount,
+        savedLeadsCount,
+        projects,
+        metrics,
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao importar leads para o Site com IA.');
+    }
+  });
+
+  app.post('/api/saas/site-studio/projects', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const body = (req.body || {}) as {
+        businessName?: string;
+        contactName?: string;
+        phone?: string;
+        niche?: string;
+        city?: string;
+        address?: string;
+        priceBrl?: number;
+        autoGenerateAi?: boolean;
+      };
+      if (!body.businessName?.trim()) {
+        return res.status(400).json({ ok: false, error: 'Informe o nome da empresa.' });
+      }
+      const config = await getSiteStudioConfigForUser(uid);
+      const niche = (body.niche || 'Negócios Locais').trim();
+      const city = (body.city || '').trim();
+      const phone = sanitizePhoneDigits(body.phone || '');
+
+      let generatedPayload: SiteProjectPayload | undefined;
+      let status = 'rascunho';
+      if (body.autoGenerateAi) {
+        const gen = await generateSitePayloadWithGemini({
+          businessName: body.businessName.trim(),
+          niche,
+          city,
+          phone,
+          address: body.address,
+        });
+        generatedPayload = gen.payload;
+        status = 'previa_gerada';
+      }
+
+      const project = await createSiteProjectForUser(uid, {
+        businessName: body.businessName.trim(),
+        contactName: body.contactName?.trim() || body.businessName.trim(),
+        phone,
+        niche,
+        city,
+        address: body.address || '',
+        priceBrl: body.priceBrl || config.defaultPriceBrl,
+        sitePayload: generatedPayload,
+        status,
+      });
+      const metrics = await computeSiteStudioMetrics(uid);
+      return res.status(201).json({ ok: true, project, metrics });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao criar projeto de site.');
+    }
+  });
+
+  app.post(
+    '/api/saas/site-studio/projects/batch-generate',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as { projectIds?: string[]; onlyDrafts?: boolean };
+        const allProjects = await listSiteProjectsForUser(uid);
+        const targets = (
+          Array.isArray(body.projectIds) && body.projectIds.length > 0
+            ? allProjects.filter((p) => body.projectIds!.includes(p.id))
+            : allProjects.filter((p) => (body.onlyDrafts === false ? true : p.status === 'rascunho'))
+        ).slice(0, 12);
+
+        let generatedCount = 0;
+        for (const proj of targets) {
+          const gen = await generateSitePayloadWithGemini({
+            businessName: proj.businessName,
+            niche: proj.niche,
+            city: proj.city,
+            phone: proj.phone,
+            address: proj.address,
+          });
+          await updateSiteProjectForUser(uid, proj.id, {
+            sitePayload: gen.payload,
+            status:
+              proj.status === 'pago' || proj.status === 'entregue' || proj.status === 'aguardando_pix'
+                ? proj.status
+                : 'previa_gerada',
+          });
+          generatedCount += 1;
+        }
+
+        const [projects, metrics] = await Promise.all([
+          listSiteProjectsForUser(uid),
+          computeSiteStudioMetrics(uid),
+        ]);
+        return res.json({ ok: true, generatedCount, projects, metrics });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao gerar prévias em lote.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/site-studio/projects/:id/generate',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const project = await getSiteProjectByIdForUser(uid, req.params.id);
+        if (!project) {
+          return res.status(404).json({ ok: false, error: 'Projeto de site não encontrado.' });
+        }
+        const gen = await generateSitePayloadWithGemini({
+          businessName: project.businessName,
+          niche: project.niche,
+          city: project.city,
+          phone: project.phone,
+          address: project.address,
+        });
+        const nextStatus =
+          project.status === 'rascunho' ? 'previa_gerada' : project.status;
+        const updated = await updateSiteProjectForUser(uid, project.id, {
+          sitePayload: gen.payload,
+          status: nextStatus,
+        });
+        const metrics = await computeSiteStudioMetrics(uid);
+        return res.json({ ok: true, usedAi: gen.usedAi, project: updated, metrics });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao gerar prévia com IA.');
+      }
+    }
+  );
+
+  app.patch(
+    '/api/saas/site-studio/projects/:id',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const updated = await updateSiteProjectForUser(uid, req.params.id, req.body || {});
+        if (!updated) {
+          return res.status(404).json({ ok: false, error: 'Projeto de site não encontrado.' });
+        }
+        const metrics = await computeSiteStudioMetrics(uid);
+        return res.json({ ok: true, project: updated, metrics });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao atualizar projeto de site.');
+      }
+    }
+  );
+
+  app.delete(
+    '/api/saas/site-studio/projects/:id',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        await deleteSiteProjectForUser(uid, req.params.id);
+        const metrics = await computeSiteStudioMetrics(uid);
+        return res.json({ ok: true, metrics });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao remover projeto de site.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/site-studio/projects/:id/send-whatsapp',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as { instanceId?: string; message?: string };
+        const [project, config, userInstances] = await Promise.all([
+          getSiteProjectByIdForUser(uid, req.params.id),
+          getSiteStudioConfigForUser(uid),
+          listInstancesForUser(uid),
+        ]);
+        if (!project) {
+          return res.status(404).json({ ok: false, error: 'Projeto não encontrado.' });
+        }
+        const cleanPhone = sanitizePhoneDigits(project.phone);
+        if (cleanPhone.length < 10) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Adicione um número de WhatsApp válido ao projeto antes de enviar.',
+          });
+        }
+
+        const inst =
+          (body.instanceId && userInstances.find((i) => i.id === body.instanceId)) ||
+          (config.defaultInstanceId &&
+            userInstances.find((i) => i.id === config.defaultInstanceId && isInstanceConnectedLive(i))) ||
+          userInstances.find((i) => isInstanceConnectedLive(i));
+
+        if (!inst || !isInstanceConnectedLive(inst)) {
+          return res.status(409).json({
+            ok: false,
+            error: 'Conecte uma instância WhatsApp antes de enviar a prévia.',
+          });
+        }
+
+        const baseUrl = resolveServerBaseUrl(req);
+        const previewUrl = `${baseUrl}/site-preview/${encodeURIComponent(project.slug)}`;
+        const defaultMsg =
+          `Olá ${project.contactName || project.businessName}! Preparei uma prévia exclusiva de site profissional para a ${project.businessName}: ${previewUrl}\n\n` +
+          `Se gostar do visual, já deixei pronto para ativarmos hoje.`;
+
+        const renderedMessage = (body.message?.trim() || defaultMsg)
+          .replace(/\{\{?\s*site_preview_url\s*\}?\}/gi, previewUrl)
+          .replace(/\{\{?\s*nome\s*\}?\}/gi, project.contactName || project.businessName)
+          .replace(/\{\{?\s*empresa\s*\}?\}/gi, project.businessName);
+
+        const outcome = await runWithInstanceLock(inst.id, () =>
+          dispatchRealWhatsAppOnServer({
+            instance: inst,
+            phone: cleanPhone,
+            message: renderedMessage,
+            simulateTyping: true,
+          })
+        );
+
+        await createMessageLogForUser(uid, {
+          instanceId: inst.id,
+          leadId: project.leadId || 'site_studio',
+          campaignId: project.campaignId || 'site_studio_direct',
+          leadName: project.contactName || project.businessName,
+          phone: cleanPhone,
+          direction: 'outbound',
+          body: renderedMessage,
+          status: outcome.ok ? 'sent' : 'failed',
+          errorMessage: outcome.ok ? '' : outcome.error || 'Falha no envio.',
+          externalId: outcome.messageId || '',
+        }).catch(() => null);
+
+        if (!outcome.ok) {
+          return res.status(502).json({
+            ok: false,
+            error: outcome.error || 'Não foi possível entregar a mensagem no WhatsApp.',
+          });
+        }
+
+        await incrementInstanceSentToday(uid, inst.id).catch(() => {});
+        const updated = await updateSiteProjectForUser(uid, project.id, {
+          status:
+            project.status === 'pago' || project.status === 'entregue' || project.status === 'aguardando_pix'
+              ? project.status
+              : 'abordado',
+          instanceId: inst.id,
+        });
+        const metrics = await computeSiteStudioMetrics(uid);
+        return res.json({
+          ok: true,
+          messageId: outcome.messageId,
+          project: updated,
+          metrics,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao enviar prévia pelo WhatsApp.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/site-studio/launch-campaign',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as {
+          name?: string;
+          instanceId?: string;
+          aiAgentId?: string;
+          niche?: string;
+          messageTemplate?: string;
+          minDelaySec?: number;
+          maxDelaySec?: number;
+          mode?: 'real' | 'simulacao';
+          autoStart?: boolean;
+        };
+
+        const [config, userInstances, projects, allLeads, userSummary] = await Promise.all([
+          getSiteStudioConfigForUser(uid),
+          listInstancesForUser(uid),
+          listSiteProjectsForUser(uid),
+          listLeadsForSiteStudioImport(uid),
+          getUserSummaryByUid(uid),
+        ]);
+
+        const mode = body.mode === 'simulacao' ? 'simulacao' : 'real';
+        const resolvedInstId =
+          body.instanceId ||
+          config.defaultInstanceId ||
+          userInstances.find((i) => isInstanceConnectedLive(i))?.id ||
+          userInstances[0]?.id ||
+          '';
+
+        if (!resolvedInstId) {
+          return res.status(400).json({
+            ok: false,
+            error: 'Crie ou selecione uma instância de WhatsApp antes de lançar a campanha.',
+          });
+        }
+
+        if (mode === 'real') {
+          const hasConnected =
+            resolvedInstId === 'auto_rotate'
+              ? userInstances.some((i) => isInstanceConnectedLive(i))
+              : userInstances.some((i) => i.id === resolvedInstId && isInstanceConnectedLive(i));
+          if (!hasConnected) {
+            return res.status(409).json({
+              ok: false,
+              error: 'Conecte o QR Code do WhatsApp selecionado antes de iniciar disparos reais.',
+            });
+          }
+        }
+
+        // Ensure projects with phone are synced to leads table so the queue builder sees them
+        const leadPhoneTails = new Set(
+          allLeads.map((l) => sanitizePhoneDigits(l.phone).slice(-8)).filter((t) => t.length === 8)
+        );
+        const targetNiche = (body.niche || '').trim();
+        const eligibleProjects = projects
+          .filter((p) => {
+            if (sanitizePhoneDigits(p.phone).length < 10) return false;
+            if (targetNiche && targetNiche !== 'todos' && p.niche !== targetNiche) return false;
+            return p.status === 'rascunho' || p.status === 'previa_gerada';
+          })
+          .slice(0, Math.min(30, Math.max(1, config.dailyProspectLimit || 30)));
+
+        const missingLeads = eligibleProjects.filter(
+          (p) => !leadPhoneTails.has(sanitizePhoneDigits(p.phone).slice(-8))
+        );
+        if (missingLeads.length > 0) {
+          await bulkCreateLeadsForUser(
+            uid,
+            missingLeads.map((p) => ({
+              name: p.contactName || p.businessName,
+              phone: sanitizePhoneDigits(p.phone),
+              company: p.businessName,
+              role: p.niche,
+              city: p.city,
+              niche: p.niche,
+              mapsUrl: p.sourceUrl,
+            })),
+            targetNiche || 'Negócios Locais'
+          ).catch(() => null);
+        }
+
+        const allowAiAgent = Boolean(
+          body.aiAgentId &&
+            (userSummary?.plan === 'escala' || isSiteStudioExclusiveUser(req.user?.email))
+        );
+        const safeTemplate =
+          (body.messageTemplate || '').trim() ||
+          `{Olá|Oi} {{nome}}, tudo bem? Analisei a presença digital da {{empresa}} e preparei uma prévia exclusiva de site para vocês: {{site_preview_url}} — Posso te mostrar como funciona para atrair novos clientes aí na região?`;
+
+        const campaign = await createCampaignForUser(uid, {
+          name:
+            (body.name || '').trim() ||
+            `Site com IA · ${targetNiche && targetNiche !== 'todos' ? targetNiche : 'Prospecção'} (${new Date().toLocaleDateString('pt-BR')})`,
+          instanceId: resolvedInstId,
+          targetStage: 'novo',
+          targetNiche: targetNiche && targetNiche !== 'todos' ? targetNiche : undefined,
+          messageTemplate: safeTemplate,
+          messagePool: [safeTemplate],
+          drawStrategy: 'shuffle_no_repeat',
+          shuffleLeads: true,
+          batchSize: Math.min(30, config.dailyProspectLimit || 30),
+          batchPauseSec: 120,
+          simulateTyping: true,
+          intervalMode: 'variable',
+          intervalPreset: 'seguro',
+          minDelaySec: Math.max(25, Number(body.minDelaySec) || 45),
+          maxDelaySec: Math.max(45, Number(body.maxDelaySec) || 95),
+          mode,
+          totalLeads: eligibleProjects.length,
+          aiAgentEnabled: allowAiAgent,
+          aiAgentId: allowAiAgent ? body.aiAgentId : '',
+        });
+
+        const queued = await buildOrRefreshCampaignQueueForUser(uid, campaign.id);
+        let activeCampaign = queued || campaign;
+
+        if (body.autoStart !== false && (activeCampaign.pendingCount || 0) > 0) {
+          const started = await updateCampaignControlStateForUser(uid, campaign.id, {
+            status: 'em_execucao',
+            pauseReason: '',
+            accountHealthStatus: 'healthy',
+            consecutiveFailures: 0,
+            startedAt: new Date(),
+            pausedAt: null,
+            completedAt: null,
+          });
+          if (started) activeCampaign = started;
+          setImmediate(() => {
+            runControlledCampaignWorker(uid, campaign.id).catch(() => {});
+          });
+        }
+
+        return res.status(201).json({
+          ok: true,
+          campaign: activeCampaign,
+          eligibleCount: eligibleProjects.length,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao lançar campanha de prospecção de sites.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/site-studio/projects/:id/pix',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as {
+          amountBrl?: number;
+          payerName?: string;
+          sendWhatsapp?: boolean;
+          instanceId?: string;
+        };
+
+        const charge = await createPixChargeForProject({
+          uid,
+          projectId: req.params.id,
+          amountBrl: body.amountBrl,
+          payerName: body.payerName,
+        });
+
+        const qrDataUrl = await QRCode.toDataURL(charge.pixPayload, { width: 320, margin: 1 });
+        const baseUrl = resolveServerBaseUrl(req);
+        const [project, config, metrics] = await Promise.all([
+          getSiteProjectByIdForUser(uid, req.params.id),
+          getSiteStudioConfigForUser(uid),
+          computeSiteStudioMetrics(uid),
+        ]);
+
+        const checkoutUrl = project
+          ? `${baseUrl}/checkout-pix/${encodeURIComponent(project.slug)}`
+          : '';
+
+        let whatsappSent = false;
+        let whatsappError = '';
+        if (body.sendWhatsapp && project) {
+          const cleanPhone = sanitizePhoneDigits(project.phone);
+          const userInstances = await listInstancesForUser(uid);
+          const inst =
+            (body.instanceId && userInstances.find((i) => i.id === body.instanceId)) ||
+            (config.defaultInstanceId &&
+              userInstances.find((i) => i.id === config.defaultInstanceId && isInstanceConnectedLive(i))) ||
+            userInstances.find((i) => isInstanceConnectedLive(i));
+
+          if (inst && isInstanceConnectedLive(inst) && cleanPhone.length >= 10) {
+            const msg =
+              `Perfeito, ${project.contactName || project.businessName}! Segue a ativação via Pix para colocarmos o site da ${project.businessName} no ar:\n\n` +
+              `Valor: R$ ${Number(charge.amountBrl).toFixed(2).replace('.', ',')}\n` +
+              `Link com QR Code: ${checkoutUrl}\n\n` +
+              `Pix Copia e Cola:\n${charge.pixPayload}`;
+            const outcome = await runWithInstanceLock(inst.id, () =>
+              dispatchRealWhatsAppOnServer({
+                instance: inst,
+                phone: cleanPhone,
+                message: msg,
+                simulateTyping: true,
+              })
+            );
+            whatsappSent = outcome.ok;
+            if (!outcome.ok) whatsappError = outcome.error || 'Falha no envio WhatsApp.';
+            await createMessageLogForUser(uid, {
+              instanceId: inst.id,
+              leadId: project.leadId || 'site_pix',
+              campaignId: project.campaignId || 'site_pix',
+              leadName: project.contactName || project.businessName,
+              phone: cleanPhone,
+              direction: 'outbound',
+              body: msg,
+              status: outcome.ok ? 'sent' : 'failed',
+              errorMessage: whatsappError,
+              externalId: outcome.messageId || '',
+            }).catch(() => null);
+            if (outcome.ok) {
+              await incrementInstanceSentToday(uid, inst.id).catch(() => {});
+            }
+          } else {
+            whatsappError = 'WhatsApp desconectado ou telefone ausente.';
+          }
+        }
+
+        return res.status(201).json({
+          ok: true,
+          charge,
+          qrDataUrl,
+          checkoutUrl,
+          project,
+          metrics,
+          whatsappSent,
+          whatsappError,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao gerar cobrança Pix.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/saas/site-studio/charges/:id/confirm',
+    requireAuth,
+    requireApproved,
+    requireSiteStudioExclusive,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const body = (req.body || {}) as { deliverNow?: boolean };
+        const existing = await getSitePixChargeByIdForUser(uid, req.params.id);
+        if (!existing) {
+          return res.status(404).json({ ok: false, error: 'Cobrança Pix não encontrada.' });
+        }
+
+        const marked = await markPixChargePaidForUser({
+          uid,
+          chargeId: existing.id,
+        });
+        if (!marked) {
+          return res.status(404).json({ ok: false, error: 'Falha ao confirmar pagamento Pix.' });
+        }
+
+        const config = await getSiteStudioConfigForUser(uid);
+        let delivery: Awaited<ReturnType<typeof deliverSiteViaWhatsapp>> | null = null;
+        if (body.deliverNow !== false && config.autoDeliverOnPix && marked.project) {
+          delivery = await deliverSiteViaWhatsapp({
+            uid,
+            projectId: marked.project.id,
+            chargeId: marked.charge.id,
+            baseUrl: resolveServerBaseUrl(req),
+          });
+        }
+
+        const [charges, projects, metrics] = await Promise.all([
+          listSitePixChargesForUser(uid),
+          listSiteProjectsForUser(uid),
+          computeSiteStudioMetrics(uid),
+        ]);
+
+        return res.json({
+          ok: true,
+          charge: marked.charge,
+          project: marked.project,
+          delivery,
+          charges,
+          projects,
+          metrics,
+        });
+      } catch (err) {
+        return sendRouteError(res, err, 'Erro ao confirmar recebimento Pix.');
+      }
+    }
+  );
+
+  // Public Pix Webhook endpoint (protected by per-user secret token via timingSafeEqual)
+  app.post('/api/public/pix-webhook/:ownerUid', async (req, res) => {
+    try {
+      const ownerUid = (req.params.ownerUid || '').trim();
+      if (!isValidInstanceId(ownerUid)) {
+        return res.status(400).json({ ok: false, error: 'Identificador de conta inválido.' });
+      }
+
+      const providedToken = String(
+        req.headers['x-webhook-token'] || req.query.token || ''
+      ).trim();
+      const validToken = await verifySiteStudioWebhookToken(ownerUid, providedToken);
+      if (!validToken) {
+        return res.status(401).json({ ok: false, error: 'Token de webhook inválido.' });
+      }
+
+      const payload = (req.body || {}) as Record<string, unknown>;
+      const paymentObj = (payload.payment || payload.data || {}) as Record<string, unknown>;
+      const rawStatus = String(
+        payload.status ||
+          paymentObj.status ||
+          payload.event ||
+          payload.action ||
+          ''
+      ).toLowerCase();
+
+      const isPaidEvent =
+        rawStatus.includes('paid') ||
+        rawStatus.includes('approved') ||
+        rawStatus.includes('confirmed') ||
+        rawStatus.includes('received') ||
+        rawStatus === 'payment.updated';
+
+      if (!isPaidEvent) {
+        return res.json({ ok: true, ignored: true, reason: 'Evento não representa quitação Pix.' });
+      }
+
+      const txid = String(
+        payload.txid || paymentObj.externalReference || paymentObj.txid || ''
+      ).trim();
+      const chargeId = String(payload.chargeId || '').trim();
+      const externalChargeId = String(
+        payload.externalChargeId || paymentObj.id || ''
+      ).trim();
+
+      const marked = await markPixChargePaidForUser({
+        uid: ownerUid,
+        chargeId: chargeId || undefined,
+        txid: txid || undefined,
+        externalChargeId: externalChargeId || undefined,
+        webhookPayload: payload,
+      });
+
+      if (!marked) {
+        return res.status(404).json({ ok: false, error: 'Cobrança Pix correspondente não encontrada.' });
+      }
+
+      const config = await getSiteStudioConfigForUser(ownerUid);
+      let delivery: Awaited<ReturnType<typeof deliverSiteViaWhatsapp>> | null = null;
+      if (config.autoDeliverOnPix && marked.project) {
+        delivery = await deliverSiteViaWhatsapp({
+          uid: ownerUid,
+          projectId: marked.project.id,
+          chargeId: marked.charge.id,
+          baseUrl: resolveServerBaseUrl(req),
+        });
+      }
+
+      return res.json({
+        ok: true,
+        chargeId: marked.charge.id,
+        projectId: marked.project?.id || null,
+        delivered: Boolean(delivery?.sent),
+      });
+    } catch (err) {
+      return sendRouteError(res, err, 'Erro ao processar webhook Pix.');
+    }
+  });
+
+  // Public HTML Preview / Published Site / Download / Pix Checkout routes (registered before SPA fallback)
+  app.get('/site-preview/:slug', async (req, res) => {
+    try {
+      await ensureDbReadyForPublicRoute();
+      const project = await getSiteProjectBySlugPublic(req.params.slug);
+      if (!project) {
+        return res.status(404).type('text/html; charset=utf-8').send('<h1>Prévia não encontrada</h1>');
+      }
+      await incrementSiteProjectPreviewViews(project.id, project.previewViews || 0).catch(() => {});
+      const html = renderSitePreviewHtml({
+        businessName: project.businessName,
+        niche: project.niche,
+        city: project.city,
+        address: project.address,
+        phone: project.phone,
+        slug: project.slug,
+        brandColor: project.brandColor,
+        templateKey: project.templateKey,
+        priceBrl: project.priceBrl,
+        payload: project.sitePayload,
+        mode: 'preview',
+        checkoutUrl: `/checkout-pix/${encodeURIComponent(project.slug)}`,
+      });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.type('text/html; charset=utf-8').send(html);
+    } catch {
+      return res.status(500).type('text/plain').send('Erro ao carregar prévia do site.');
+    }
+  });
+
+  app.get('/site/:slug', async (req, res) => {
+    try {
+      await ensureDbReadyForPublicRoute();
+      const project = await getSiteProjectBySlugPublic(req.params.slug);
+      if (!project) {
+        return res.status(404).type('text/html; charset=utf-8').send('<h1>Site não encontrado</h1>');
+      }
+      const html = renderSitePreviewHtml({
+        businessName: project.businessName,
+        niche: project.niche,
+        city: project.city,
+        address: project.address,
+        phone: project.phone,
+        slug: project.slug,
+        brandColor: project.brandColor,
+        templateKey: project.templateKey,
+        priceBrl: project.priceBrl,
+        payload: project.sitePayload,
+        mode: 'published',
+      });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.type('text/html; charset=utf-8').send(html);
+    } catch {
+      return res.status(500).type('text/plain').send('Erro ao carregar site publicado.');
+    }
+  });
+
+  app.get('/site/:slug/download', async (req, res) => {
+    try {
+      await ensureDbReadyForPublicRoute();
+      const project = await getSiteProjectBySlugPublic(req.params.slug);
+      if (!project) {
+        return res.status(404).type('text/plain').send('Site não encontrado.');
+      }
+      const html = renderSitePreviewHtml({
+        businessName: project.businessName,
+        niche: project.niche,
+        city: project.city,
+        address: project.address,
+        phone: project.phone,
+        slug: project.slug,
+        brandColor: project.brandColor,
+        templateKey: project.templateKey,
+        priceBrl: project.priceBrl,
+        payload: project.sitePayload,
+        mode: 'published',
+      });
+      const safeFile = project.slug.replace(/[^a-z0-9-]/gi, '') || 'site';
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeFile}.html"`);
+      return res.type('text/html; charset=utf-8').send(html);
+    } catch {
+      return res.status(500).type('text/plain').send('Erro ao baixar HTML do site.');
+    }
+  });
+
+  app.get('/checkout-pix/:slug', async (req, res) => {
+    try {
+      await ensureDbReadyForPublicRoute();
+      const project = await getSiteProjectBySlugPublic(req.params.slug);
+      if (!project) {
+        return res.status(404).type('text/html; charset=utf-8').send('<h1>Checkout não encontrado</h1>');
+      }
+      const config = await getSiteStudioConfigForUser(project.ownerUid);
+      const existingCharge = await getLatestPixChargeForProjectPublic(project.id);
+      const charge =
+        existingCharge ||
+        (config.pixKey.trim()
+          ? await createPixChargeForProject({
+              uid: project.ownerUid,
+              projectId: project.id,
+            }).catch(() => null)
+          : null);
+      if (!charge) {
+        return res
+          .status(400)
+          .type('text/html; charset=utf-8')
+          .send(
+            '<h1>Chave Pix ainda não configurada</h1><p>O proprietário desta conta precisa cadastrar a chave Pix em Site com IA → Recebimento Pix.</p>'
+          );
+      }
+      const qrDataUrl = await QRCode.toDataURL(charge.pixPayload, { width: 320, margin: 1 });
+      const baseUrl = resolveServerBaseUrl(req);
+      const html = renderPixCheckoutHtml({
+        businessName: project.businessName,
+        slug: project.slug,
+        amountBrl: charge.amountBrl,
+        txid: charge.txid,
+        pixPayload: charge.pixPayload,
+        qrDataUrl,
+        status: charge.status,
+        beneficiaryName: config.pixBeneficiaryName || 'Outvance Pixel',
+        siteUrl: `${baseUrl}/site/${encodeURIComponent(project.slug)}`,
+        previewUrl: `${baseUrl}/site-preview/${encodeURIComponent(project.slug)}`,
+      });
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.type('text/html; charset=utf-8').send(html);
+    } catch {
+      return res.status(500).type('text/plain').send('Erro ao carregar checkout Pix.');
+    }
+  });
+
   return app;
 }
 
@@ -6388,21 +11391,19 @@ async function bootstrap() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Outvance server running on http://0.0.0.0:${PORT}`);
-    // Auto-restore previously paired Baileys WhatsApp sessions so admin alerts stay active after restarts
+    // Auto-restore previously paired Baileys WhatsApp sessions and reset stale DB statuses when creds are missing
     listPersistedBaileysInstanceIds()
-      .then((validIds) => {
-        const validSet = new Set(validIds);
-        if (!fs.existsSync(SESSIONS_ROOT)) return;
-        const entries = fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true });
-        for (const entry of entries) {
-          if (!entry.isDirectory()) continue;
-          const id = entry.name;
-          if (!validSet.has(id)) continue;
+      .then(async (validIds) => {
+        for (const id of validIds) {
           const credsPath = path.join(SESSIONS_ROOT, id, 'creds.json');
           if (fs.existsSync(credsPath)) {
             startBaileysSession(id).catch((err) => {
               console.error(`Falha ao restaurar sessão Baileys ${id}:`, err);
             });
+          } else {
+            await updateInstanceConnectionStatusById(id, {
+              status: 'disconnected',
+            }).catch(() => {});
           }
         }
       })
@@ -6412,42 +11413,63 @@ async function bootstrap() {
 
     // Safe recovery of previously running campaigns after 6 seconds (allowing Baileys sockets to reconnect)
     setTimeout(() => {
-      listRunningCampaignsForRecovery()
-        .then(async (runningCamps) => {
-          for (const camp of runningCamps) {
-            if (activeCampaignWorkers.has(camp.id)) continue;
-            if (camp.mode === 'simulacao') {
-              runControlledCampaignWorker(camp.ownerUid, camp.id).catch(() => {});
-              continue;
-            }
-            const instancesList = await listInstancesForUser(camp.ownerUid);
-            const ready =
-              camp.instanceId === 'auto_rotate'
-                ? instancesList.some((i) => baileysSessions.get(i.id)?.status === 'connected')
-                : instancesList.some(
-                    (i) =>
-                      i.id === camp.instanceId &&
-                      baileysSessions.get(i.id)?.status === 'connected'
-                  );
-            if (ready) {
-              runControlledCampaignWorker(camp.ownerUid, camp.id).catch(() => {});
-            } else {
-              await updateCampaignControlStateForUser(camp.ownerUid, camp.id, {
-                status: 'pausada',
-                pauseReason:
-                  'Pausa automática após reinicialização do servidor: verifique a conexão do WhatsApp e clique em Retomar.',
-                accountHealthStatus: 'warning',
-                pausedAt: new Date(),
-              }).catch(() => {});
-            }
-          }
-        })
-        .catch(() => {});
+      recoverRunningCampaignsOnBoot().catch(() => {});
     }, 6000);
   });
 }
 
-if (!isServerlessRuntime) {
+async function recoverRunningCampaignsOnBoot(allowConnectingRetry = true) {
+  const runningCamps = await listRunningCampaignsForRecovery();
+  for (const camp of runningCamps) {
+    if (activeCampaignWorkers.has(camp.id)) continue;
+    await resetStaleProcessingQueueItems(camp.id);
+    if (camp.mode === 'simulacao') {
+      runControlledCampaignWorker(camp.ownerUid, camp.id).catch(() => {});
+      continue;
+    }
+    const instancesList = await listInstancesForUser(camp.ownerUid);
+    const matchingInstances =
+      camp.instanceId === 'auto_rotate'
+        ? instancesList
+        : instancesList.filter((i) => i.id === camp.instanceId);
+    const ready = matchingInstances.some((i) => isInstanceConnectedLive(i));
+    if (ready) {
+      runControlledCampaignWorker(camp.ownerUid, camp.id).catch(() => {});
+      continue;
+    }
+    const stillConnecting =
+      allowConnectingRetry &&
+      matchingInstances.some(
+        (i) => i.engine === 'baileys_native' && baileysSessions.get(i.id)?.status === 'connecting'
+      );
+    if (stillConnecting) {
+      setTimeout(() => {
+        recoverRunningCampaignsOnBoot(false).catch(() => {});
+      }, 8000);
+      continue;
+    }
+    await updateCampaignControlStateForUser(camp.ownerUid, camp.id, {
+      status: 'pausada',
+      pauseReason:
+        'Pausa automática após reinicialização do servidor: verifique a conexão do WhatsApp e clique em Retomar.',
+      accountHealthStatus: 'warning',
+      pausedAt: new Date(),
+    }).catch(() => {});
+  }
+}
+
+export {
+  activeCampaignWorkers,
+  baileysSessions,
+  generateSitePayloadWithGemini,
+  pausedCampaignSignals,
+  prospectBusinessesWithGemini,
+  recoverRunningCampaignsOnBoot,
+  runAISalesReplyForSession,
+  runControlledCampaignWorker,
+};
+
+if (!isServerlessRuntime && process.env.OUTVANCE_TEST_MODE !== '1') {
   bootstrap().catch((err) => {
     console.error('Fatal server startup error:', err);
     process.exit(1);

@@ -24,7 +24,7 @@ export const users = pgTable('users', {
   adminAlertInstanceId: text('admin_alert_instance_id').notNull().default(''),
   plan: text('plan').notNull().default('pro'),
   subscriptionStatus: text('subscription_status').notNull().default('active'),
-  dailyMessageLimit: integer('daily_message_limit').notNull().default(1000),
+  dailyMessageLimit: integer('daily_message_limit').notNull().default(0),
   maxInstances: integer('max_instances').notNull().default(3),
   maxLeads: integer('max_leads').notNull().default(5000),
   maxAutomations: integer('max_automations').notNull().default(15),
@@ -86,7 +86,7 @@ export const whatsappInstances = pgTable(
     restrictionReason: text('restriction_reason').notNull().default(''),
     pausedManually: boolean('paused_manually').notNull().default(false),
     lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
-    dailyLimit: integer('daily_limit').notNull().default(250),
+    dailyLimit: integer('daily_limit').notNull().default(0),
     sentToday: integer('sent_today').notNull().default(0),
     lastError: text('last_error').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -166,6 +166,7 @@ export const campaigns = pgTable(
     pendingCount: integer('pending_count').notNull().default(0),
     skippedCount: integer('skipped_count').notNull().default(0),
     failedCount: integer('failed_count').notNull().default(0),
+    rejectedCount: integer('rejected_count').notNull().default(0),
     avgIntervalSec: integer('avg_interval_sec').notNull().default(0),
     pauseReason: text('pause_reason').notNull().default(''),
     accountHealthStatus: text('account_health_status').notNull().default('healthy'),
@@ -309,10 +310,35 @@ export const aiAgents = pgTable(
       .references(() => users.uid, { onDelete: 'cascade' }),
     slug: text('slug').notNull().default('closer_de_sites'),
     name: text('name').notNull(),
-    companyName: text('company_name').notNull().default('Pixel Graphics'),
+    companyName: text('company_name').notNull().default('Minha Empresa'),
     specialty: text('specialty').notNull(),
+    agentCategory: text('agent_category').notNull().default('vendas_diretas'),
+    businessNiche: text('business_niche').notNull().default('Produtos e Serviços em Geral'),
+    targetAudience: text('target_audience').notNull().default(''),
     pricingCatalog: text('pricing_catalog').notNull(),
+    knowledgeBase: text('knowledge_base').notNull().default(''),
+    objectionPlaybook: text('objection_playbook').notNull().default(''),
+    closingGoal: text('closing_goal')
+      .notNull()
+      .default(
+        'Conduzir o cliente até o próximo passo claro: fechar pedido/venda, enviar link, agendar atendimento ou acionar humano se necessário.'
+      ),
+    forbiddenTopics: text('forbidden_topics').notNull().default(''),
+    pricePolicyMode: text('price_policy_mode').notNull().default('approval_required'),
     systemGuidelines: text('system_guidelines').notNull().default(''),
+    responseLength: text('response_length').notNull().default('curto'),
+    maxReplyChars: integer('max_reply_chars').notNull().default(220),
+    maxSentences: integer('max_sentences').notNull().default(2),
+    maxQuestionsPerReply: integer('max_questions_per_reply').notNull().default(1),
+    toneOfVoice: text('tone_of_voice').notNull().default('consultivo_direto'),
+    useEmojis: boolean('use_emojis').notNull().default(false),
+    responseDelayMinSec: integer('response_delay_min_sec').notNull().default(4),
+    responseDelayMaxSec: integer('response_delay_max_sec').notNull().default(10),
+    debounceSeconds: integer('debounce_seconds').notNull().default(6),
+    simulateTyping: boolean('simulate_typing').notNull().default(true),
+    autoReplyMode: text('auto_reply_mode').notNull().default('all_assigned'),
+    businessHoursStart: integer('business_hours_start').notNull().default(8),
+    businessHoursEnd: integer('business_hours_end').notNull().default(19),
     enabled: boolean('enabled').notNull().default(true),
     pausedManually: boolean('paused_manually').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -358,6 +384,8 @@ export const aiLeadSessions = pgTable(
     humanTakeoverBy: text('human_takeover_by').notNull().default(''),
     humanTakeoverAt: timestamp('human_takeover_at', { withTimezone: true }),
     aiRepliesCount: integer('ai_replies_count').notNull().default(0),
+    legalState: text('legal_state').notNull().default('idle'),
+    legalCandidateName: text('legal_candidate_name').notNull().default(''),
     lastError: text('last_error').notNull().default(''),
     lastMessageAt: timestamp('last_message_at', { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -664,6 +692,174 @@ export const webhookEvents = pgTable(
   (table) => [index('webhook_events_phone_number_id_idx').on(table.phoneNumberId)]
 );
 
+export const legalProcessConfigs = pgTable('legal_process_configs', {
+  ownerUid: text('owner_uid')
+    .primaryKey()
+    .references(() => users.uid, { onDelete: 'cascade' }),
+  enabled: boolean('enabled').notNull().default(true),
+  instanceId: text('instance_id').notNull().default('all'),
+  sheetUrl: text('sheet_url').notNull().default(''),
+  sheetProvider: text('sheet_provider').notNull().default('manual'),
+  autoSyncOnMessage: boolean('auto_sync_on_message').notNull().default(true),
+  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+  lastSyncStatus: text('last_sync_status').notNull().default(''),
+  lastSyncCount: integer('last_sync_count').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const legalClients = pgTable(
+  'legal_clients',
+  {
+    id: text('id').primaryKey(),
+    ownerUid: text('owner_uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    clientName: text('client_name').notNull(),
+    cpfDigits: text('cpf_digits').notNull(),
+    processNumber: text('process_number').notNull(),
+    tribunal: text('tribunal').notNull(),
+    source: text('source').notNull().default('manual'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('legal_clients_owner_uid_idx').on(table.ownerUid),
+    index('legal_clients_owner_cpf_idx').on(table.ownerUid, table.cpfDigits),
+  ]
+);
+
+export const legalConsultations = pgTable(
+  'legal_consultations',
+  {
+    id: text('id').primaryKey(),
+    ownerUid: text('owner_uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    sessionId: text('session_id').notNull().default(''),
+    phone: text('phone').notNull(),
+    senderName: text('sender_name').notNull().default(''),
+    cpfQueried: text('cpf_queried').notNull().default(''),
+    clientNameMatched: text('client_name_matched').notNull().default(''),
+    processNumber: text('process_number').notNull().default(''),
+    tribunal: text('tribunal').notNull().default(''),
+    rawMovement: text('raw_movement').notNull().default(''),
+    translatedReply: text('translated_reply').notNull().default(''),
+    outcome: text('outcome').notNull().default('consulted_success'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('legal_consultations_owner_uid_idx').on(table.ownerUid),
+    index('legal_consultations_phone_idx').on(table.phone),
+  ]
+);
+
+export const siteStudioConfigs = pgTable('site_studio_configs', {
+  ownerUid: text('owner_uid')
+    .primaryKey()
+    .references(() => users.uid, { onDelete: 'cascade' }),
+  pixKeyType: text('pix_key_type').notNull().default('cpf'),
+  pixKey: text('pix_key').notNull().default(''),
+  pixBeneficiaryName: text('pix_beneficiary_name').notNull().default(''),
+  pixCity: text('pix_city').notNull().default('SAO PAULO'),
+  defaultPriceBrl: doublePrecision('default_price_brl').notNull().default(497),
+  gatewayProvider: text('gateway_provider').notNull().default('pix_estatico_manual'),
+  gatewayWebhookTokenEncrypted: text('gateway_webhook_token_encrypted').notNull().default(''),
+  gatewayAccessTokenEncrypted: text('gateway_access_token_encrypted').notNull().default(''),
+  defaultInstanceId: text('default_instance_id').notNull().default(''),
+  defaultAgentId: text('default_agent_id').notNull().default(''),
+  dailyProspectLimit: integer('daily_prospect_limit').notNull().default(30),
+  autoDeliverOnPix: boolean('auto_deliver_on_pix').notNull().default(true),
+  deliveryMessageTemplate: text('delivery_message_template')
+    .notNull()
+    .default(
+      'Pagamento confirmado! O site da {empresa} já está no ar: {site_url} — Você também pode baixar o pacote HTML direto pelo link: {download_url}. Se quiser conectar seu domínio próprio (.com.br), é só me avisar por aqui.'
+    ),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export interface SiteProjectPayload {
+  headline: string;
+  subheadline: string;
+  badgeText: string;
+  aboutTitle: string;
+  aboutText: string;
+  ctaText: string;
+  services: Array<{ title: string; description: string }>;
+  differentials: string[];
+  testimonials: Array<{ author: string; role: string; quote: string }>;
+  faq: Array<{ question: string; answer: string }>;
+  whatsappDisplay: string;
+  cityLabel: string;
+}
+
+export const siteProjects = pgTable(
+  'site_projects',
+  {
+    id: text('id').primaryKey(),
+    ownerUid: text('owner_uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    leadId: text('lead_id').notNull().default(''),
+    slug: text('slug').notNull().unique(),
+    businessName: text('business_name').notNull(),
+    contactName: text('contact_name').notNull().default(''),
+    phone: text('phone').notNull().default(''),
+    niche: text('niche').notNull().default('Negócios Locais'),
+    city: text('city').notNull().default(''),
+    address: text('address').notNull().default(''),
+    currentWebsite: text('current_website').notNull().default(''),
+    sourceUrl: text('source_url').notNull().default(''),
+    templateKey: text('template_key').notNull().default('negocio_local'),
+    brandColor: text('brand_color').notNull().default('#16A36A'),
+    priceBrl: doublePrecision('price_brl').notNull().default(497),
+    sitePayload: jsonb('site_payload').$type<SiteProjectPayload>().notNull(),
+    status: text('status').notNull().default('rascunho'),
+    campaignId: text('campaign_id').notNull().default(''),
+    instanceId: text('instance_id').notNull().default(''),
+    aiAgentId: text('ai_agent_id').notNull().default(''),
+    previewViews: integer('preview_views').notNull().default(0),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('site_projects_owner_uid_idx').on(table.ownerUid),
+    index('site_projects_lead_id_idx').on(table.leadId),
+    index('site_projects_status_idx').on(table.status),
+  ]
+);
+
+export const sitePixCharges = pgTable(
+  'site_pix_charges',
+  {
+    id: text('id').primaryKey(),
+    ownerUid: text('owner_uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    projectId: text('project_id')
+      .notNull()
+      .references(() => siteProjects.id, { onDelete: 'cascade' }),
+    leadId: text('lead_id').notNull().default(''),
+    txid: text('txid').notNull().unique(),
+    provider: text('provider').notNull().default('pix_estatico_manual'),
+    externalChargeId: text('external_charge_id').notNull().default(''),
+    amountBrl: doublePrecision('amount_brl').notNull().default(497),
+    pixPayload: text('pix_payload').notNull().default(''),
+    status: text('status').notNull().default('pending'),
+    payerName: text('payer_name').notNull().default(''),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    webhookPayload: jsonb('webhook_payload').$type<Record<string, unknown>>().notNull().default({}),
+    deliveredViaWhatsapp: boolean('delivered_via_whatsapp').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('site_pix_charges_owner_uid_idx').on(table.ownerUid),
+    index('site_pix_charges_project_id_idx').on(table.projectId),
+    index('site_pix_charges_status_idx').on(table.status),
+  ]
+);
+
 export const usersRelations = relations(users, ({ many }) => ({
   instances: many(whatsappInstances),
   leads: many(leads),
@@ -682,4 +878,9 @@ export const usersRelations = relations(users, ({ many }) => ({
   optOutEntries: many(optOutRegistry),
   securityIncidents: many(securityIncidents),
   securityAuditLogs: many(securityAuditLogs),
+  legalClients: many(legalClients),
+  legalConsultations: many(legalConsultations),
+  siteProjects: many(siteProjects),
+  sitePixCharges: many(sitePixCharges),
 }));
+

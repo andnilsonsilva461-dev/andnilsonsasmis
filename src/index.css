@@ -8,30 +8,35 @@
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --bg-app: #F3F4F6;
+    --bg-app: #F8FAFC;
     --bg-surface: #FFFFFF;
-    --bg-recessed: #F8F9FB;
-    --border-color: #E2E5EB;
-    --text-primary: #090D16;
-    --text-secondary: #475569;
-    --text-muted: #64748B;
-    --accent-carbon: #0F172A;
-    --accent-green: #16A34A;
-    --accent-green-hover: #15803D;
-    --accent-green-soft: #DCFCE7;
+    --bg-recessed: #F9FAFB;
+    --border-color: #EAECF0;
+    --border-strong: #D0D5DD;
+    --text-primary: #101828;
+    --text-secondary: #667085;
+    --text-muted: #667085;
+    --accent-carbon: #101828;
+    --accent-green: #16A36A;
+    --accent-green-hover: #138A58;
+    --accent-green-soft: #ECFDF5;
 
     color-scheme: light;
   }
 
   .dark {
-    --bg-app: #0A0F1A;
-    --bg-surface: #101726;
-    --bg-recessed: #0D1321;
-    --border-color: #1E293B;
-    --text-primary: #F1F5F9;
+    --bg-app: #0B0F17;
+    --bg-surface: #111622;
+    --bg-recessed: #0E131D;
+    --border-color: #1F2937;
+    --border-strong: #374151;
+    --text-primary: #F8FAFC;
     --text-secondary: #94A3B8;
     --text-muted: #64748B;
     --accent-carbon: #F8FAFC;
+    --accent-green: #16A36A;
+    --accent-green-hover: #1CB878;
+    --accent-green-soft: rgba(22, 163, 106, 0.14);
     color-scheme: dark;
   }
 
@@ -48,6 +53,7 @@
     background-color: var(--bg-app);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow-x: clip;
     transition: background-color 150ms ease, color 150ms ease;
   }
@@ -75,19 +81,19 @@
 
   select option {
     background-color: #FFFFFF;
-    color: #090D16;
+    color: #101828;
   }
 
   .dark select option {
-    background-color: #101726;
-    color: #F1F5F9;
+    background-color: #111622;
+    color: #F8FAFC;
   }
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -106,12 +112,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: #D0D5DD;
   border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #98A2B3;
 }
 
 .dark ::-webkit-scrollbar-thumb {

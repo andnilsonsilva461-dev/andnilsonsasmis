@@ -46,6 +46,7 @@ import {
   Input,
   PageHeader,
   Select,
+  Tabs,
 } from './ui';
 
 interface SimulatorTabProps {
@@ -765,9 +766,9 @@ export function SimulatorTab({
     <div className="space-y-6">
       <PageHeader
         icon={<Bot className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />}
-        iconTone="purple"
-        title="Laboratório de Teste — Você como Cliente & Agentes"
-        subtitle="Converse como se fosse o cliente abaixo: o agente escolhido responde na hora para você validar vendas e automações."
+        breadcrumbs={[{ label: 'Execução' }, { label: 'Testes e agente IA' }]}
+        title="Testes e Agente IA"
+        subtitle="Converse como se fosse o cliente abaixo: o agente escolhido responde na hora para validar vendas e automações."
         actions={
           <Button variant="secondary" size="sm" onClick={handleResetConversation}>
             <RotateCcw className="h-4 w-4 stroke-[1.75]" aria-hidden="true" />
@@ -778,43 +779,28 @@ export function SimulatorTab({
 
       {/* Setup Strip */}
       <Card padding="none" className="overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 py-4 bg-white dark:bg-[#101726]">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-5 py-4 bg-white dark:bg-[#111622]">
           <div>
-            <p className="text-sm font-semibold text-[#090D16] dark:text-slate-100">
+            <p className="text-sm font-semibold text-[#101828] dark:text-slate-100">
               Quem deve responder você automaticamente no chat?
             </p>
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#667085] dark:text-slate-400">
               Ao enviar qualquer mensagem como cliente, a resposta aparece sozinha na hora.
             </p>
           </div>
-          <div className="inline-flex flex-wrap gap-1 rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-1 dark:border-slate-800 dark:bg-[#0D1321]">
-            {(
-              [
-                { id: 'closer_auto', label: '1. CLOSER ELITE (IA)' },
-                { id: 'automations_then_closer', label: '2. Automações + CLOSER' },
-                { id: 'automations_only', label: '3. Só Automações' },
-              ] as Array<{ id: TestResponseMode; label: string }>
-            ).map((opt) => {
-              const active = responseMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setResponseMode(opt.id)}
-                  className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                      : 'text-[#475569] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
+          <Tabs
+            variant="segmented"
+            value={responseMode}
+            onChange={(v) => setResponseMode(v as TestResponseMode)}
+            items={[
+              { id: 'closer_auto', label: '1. CLOSER ELITE (IA)' },
+              { id: 'automations_then_closer', label: '2. Automações + CLOSER' },
+              { id: 'automations_only', label: '3. Só Automações' },
+            ]}
+          />
         </div>
 
-        <div className="border-t border-[#E2E5EB] bg-[#F8F9FB] px-5 py-4 dark:border-slate-800 dark:bg-[#0D1321]">
+        <div className="border-t border-[#EAECF0] bg-[#F9FAFB] px-5 py-4 dark:border-slate-800 dark:bg-[#0E131D]">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <div className="md:col-span-6">
               <Input
@@ -872,31 +858,31 @@ export function SimulatorTab({
         {/* LEFT COLUMN (7 cols): Live WhatsApp Sandbox */}
         <Card padding="none" className="xl:col-span-7 overflow-hidden flex flex-col">
           {/* Chat Header */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E5EB] bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-[#101726]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAECF0] bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-[#111622]">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] text-[#090D16] shrink-0 dark:border-slate-700 dark:bg-[#0D1321] dark:text-white">
+              <div className="flex h-9 w-9 items-center justify-center rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] text-[#101828] shrink-0 dark:border-slate-700 dark:bg-[#0E131D] dark:text-white">
                 <User className="h-[18px] w-[18px] stroke-[1.75]" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-[#090D16] truncate dark:text-slate-100">
+                <p className="text-sm font-semibold text-[#101828] truncate dark:text-slate-100">
                   {activeLead.name}
                 </p>
-                <p className="text-xs text-[#64748B] truncate dark:text-slate-400">
+                <p className="text-xs text-[#667085] truncate dark:text-slate-400">
                   {closerReplying ? (
                     <span className="text-[#7C3AED] font-semibold dark:text-violet-300">
                       CLOSER ELITE digitando resposta...
                     </span>
                   ) : responseMode === 'closer_auto' ? (
                     <span>
-                      Estágio: <strong className="text-[#090D16] dark:text-white">{STAGE_LABELS[simStage]}</strong> · CLOSER ELITE responde ao vivo
+                      Estágio: <strong className="text-[#101828] dark:text-white">{STAGE_LABELS[simStage]}</strong> · CLOSER ELITE responde ao vivo
                     </span>
                   ) : responseMode === 'automations_then_closer' ? (
                     <span>
-                      Estágio: <strong className="text-[#090D16] dark:text-white">{STAGE_LABELS[simStage]}</strong> · Regras primeiro, Closer de apoio
+                      Estágio: <strong className="text-[#101828] dark:text-white">{STAGE_LABELS[simStage]}</strong> · Regras primeiro, Closer de apoio
                     </span>
                   ) : (
                     <span>
-                      Estágio: <strong className="text-[#090D16] dark:text-white">{STAGE_LABELS[simStage]}</strong> · Testando só suas regras
+                      Estágio: <strong className="text-[#101828] dark:text-white">{STAGE_LABELS[simStage]}</strong> · Testando só suas regras
                     </span>
                   )}
                 </p>
@@ -915,7 +901,7 @@ export function SimulatorTab({
           </div>
 
           {/* Chat Feed */}
-          <div className="bg-[#F8F9FB] p-5 space-y-3 h-[430px] overflow-y-auto dark:bg-[#0D1321]">
+          <div className="bg-[#F9FAFB] p-5 space-y-3 h-[430px] overflow-y-auto dark:bg-[#0E131D]">
             {chatHistory.map((msg) => {
               const isCustomer = msg.sender === 'customer';
               const isAuto = msg.sender === 'automation';
@@ -929,24 +915,24 @@ export function SimulatorTab({
                   <div
                     className={`max-w-[85%] rounded-[10px] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                       isCustomer
-                        ? 'border border-[#E2E5EB] bg-white text-[#090D16] dark:border-slate-800 dark:bg-[#101726] dark:text-slate-100'
+                        ? 'border border-[#EAECF0] bg-white text-[#101828] dark:border-slate-800 dark:bg-[#111622] dark:text-slate-100'
                         : isAuto
-                          ? 'border border-[#2563EB]/25 bg-[#DBEAFE]/60 text-[#090D16] dark:border-blue-800/60 dark:bg-blue-950/50 dark:text-slate-100'
+                          ? 'border border-[#2563EB]/25 bg-[#DBEAFE]/60 text-[#101828] dark:border-blue-800/60 dark:bg-blue-950/50 dark:text-slate-100'
                           : isCloserAi
-                            ? 'border border-[#16A34A]/25 bg-[#DCFCE7]/70 text-[#090D16] dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-slate-100'
-                            : 'border border-[#090D16] bg-[#090D16] text-white dark:border-slate-700 dark:bg-white dark:text-[#090D16]'
+                            ? 'border border-[#16A36A]/25 bg-[#ECFDF5] text-[#101828] dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-slate-100'
+                            : 'border border-[#16A36A] bg-[#16A36A] text-white dark:border-emerald-700 dark:bg-[#16A36A]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-4 mb-1 text-[11px]">
                       <span
                         className={`font-semibold ${
                           isCustomer
-                            ? 'text-[#475569] dark:text-slate-300'
+                            ? 'text-[#475467] dark:text-slate-300'
                             : isAuto
                               ? 'text-[#1D4ED8] dark:text-blue-300'
                               : isCloserAi
                                 ? 'text-[#166534] dark:text-emerald-300'
-                                : 'text-slate-300 dark:text-slate-600'
+                                : 'text-emerald-50'
                         }`}
                       >
                         {isCustomer
@@ -958,8 +944,8 @@ export function SimulatorTab({
                       <span
                         className={`font-mono tabular-nums ${
                           isCustomer || isAuto || isCloserAi
-                            ? 'text-[#64748B] dark:text-slate-400'
-                            : 'text-slate-400 dark:text-slate-500'
+                            ? 'text-[#667085] dark:text-slate-400'
+                            : 'text-emerald-100'
                         }`}
                       >
                         {msg.timestamp}
@@ -967,7 +953,7 @@ export function SimulatorTab({
                     </div>
                     <p>{msg.text}</p>
                     {msg.drawInfo && (
-                      <p className="mt-1.5 text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+                      <p className="mt-1.5 text-[11px] font-medium text-[#667085] dark:text-slate-400">
                         {msg.drawInfo}
                       </p>
                     )}
@@ -978,7 +964,7 @@ export function SimulatorTab({
 
             {closerReplying && (
               <div className="flex flex-col items-end">
-                <div className="rounded-[10px] border border-[#16A34A]/25 bg-[#DCFCE7]/60 px-4 py-2.5 text-xs font-medium text-[#166534] dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                <div className="rounded-[10px] border border-[#16A36A]/25 bg-[#ECFDF5] px-4 py-2.5 text-xs font-medium text-[#166534] dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300">
                   CLOSER ELITE digitando...
                 </div>
               </div>
@@ -988,9 +974,9 @@ export function SimulatorTab({
           </div>
 
           {/* Chat Composer */}
-          <div className="border-t border-[#E2E5EB] bg-white p-4 space-y-3 dark:border-slate-800 dark:bg-[#101726]">
+          <div className="border-t border-[#EAECF0] bg-white p-4 space-y-3 dark:border-slate-800 dark:bg-[#111622]">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-medium text-[#64748B] mr-1 dark:text-slate-400">
+              <span className="text-xs font-medium text-[#667085] mr-1 dark:text-slate-400">
                 Falar rápido como cliente:
               </span>
               {QUICK_CUSTOMER_PHRASES.map((phrase) => (
@@ -999,7 +985,7 @@ export function SimulatorTab({
                   type="button"
                   disabled={closerReplying}
                   onClick={() => handleSendCustomerMessage(phrase)}
-                  className="rounded-[6px] border border-[#E2E5EB] bg-[#F8F9FB] px-2.5 py-1 text-xs font-medium text-[#475569] hover:border-[#090D16] hover:text-[#090D16] hover:bg-white disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors duration-150 dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-300 dark:hover:border-slate-500 dark:hover:text-white"
+                  className="rounded-[6px] border border-[#EAECF0] bg-[#F9FAFB] px-2.5 py-1 text-xs font-medium text-[#475467] hover:border-[#16A36A] hover:text-[#101828] hover:bg-white disabled:opacity-50 cursor-pointer whitespace-nowrap transition-colors duration-150 dark:border-slate-700 dark:bg-[#0E131D] dark:text-slate-300 dark:hover:border-slate-500 dark:hover:text-white"
                 >
                   &quot;{phrase}&quot;
                 </button>
@@ -1043,47 +1029,37 @@ export function SimulatorTab({
 
         {/* RIGHT COLUMN (5 cols): 3-Tab Inspector */}
         <Card padding="none" className="xl:col-span-5 overflow-hidden">
-          <div className="grid grid-cols-3 border-b border-[#E2E5EB] bg-white px-2 pt-1.5 dark:border-slate-800 dark:bg-[#101726]">
-            {[
-              { id: 'closer' as const, label: 'Closer Elite' },
-              {
-                id: 'xray' as const,
-                label: `Raio-X Regras${diagnostics.length > 0 ? ` (${triggeredCount})` : ''}`,
-              },
-              { id: 'ai_customer' as const, label: 'Cliente IA' },
-            ].map((tab) => {
-              const active = rightTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRightTab(tab.id)}
-                  className={`border-b-2 px-2.5 py-2.5 text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'border-[#16A34A] text-[#090D16] dark:text-white'
-                      : 'border-transparent text-[#64748B] hover:text-[#090D16] dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+          <div className="bg-white px-4 pt-1 dark:bg-[#111622]">
+            <Tabs
+              variant="underline"
+              value={rightTab}
+              onChange={(v) => setRightTab(v as RightInspectorTab)}
+              items={[
+                { id: 'closer', label: 'Closer Elite' },
+                {
+                  id: 'xray',
+                  label: 'Raio-X Regras',
+                  count: diagnostics.length > 0 ? triggeredCount : undefined,
+                },
+                { id: 'ai_customer', label: 'Cliente IA' },
+              ]}
+            />
           </div>
 
           {/* TAB 1: CLOSER ELITE COPILOT */}
           {rightTab === 'closer' && (
             <div className="p-5 space-y-4">
               {closerLive && (
-                <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-3.5 space-y-1.5 dark:border-slate-800 dark:bg-[#0D1321]">
+                <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-3.5 space-y-1.5 dark:border-slate-800 dark:bg-[#0E131D]">
                   <div className="flex items-center justify-between gap-2">
                     <Badge variant="purple">{closerLive.salesStage}</Badge>
-                    <span className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                    <span className="text-xs font-medium text-[#475467] dark:text-slate-300">
                       {closerLive.closingTechnique}
                     </span>
                   </div>
-                  <p className="text-xs text-[#475569] dark:text-slate-300">
+                  <p className="text-xs text-[#475467] dark:text-slate-300">
                     Objetivo atual:{' '}
-                    <strong className="text-[#090D16] dark:text-white">
+                    <strong className="text-[#101828] dark:text-white">
                       {closerLive.nextCommercialGoal}
                     </strong>
                   </p>
@@ -1123,52 +1099,52 @@ export function SimulatorTab({
               )}
 
               {!coachAnalysis && !coachLoading && (
-                <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-4 space-y-2 text-xs text-[#475569] dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-300">
-                  <p className="font-semibold text-[#090D16] dark:text-white">Como funciona:</p>
+                <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-4 space-y-2 text-xs text-[#475467] dark:border-slate-800 dark:bg-[#0E131D] dark:text-slate-300">
+                  <p className="font-semibold text-[#101828] dark:text-white">Como funciona:</p>
                   <p>
                     • No chat ao lado, digite qualquer objeção como se você fosse o cliente — o{' '}
-                    <strong className="text-[#090D16] dark:text-white">CLOSER ELITE</strong> responde na hora.
+                    <strong className="text-[#101828] dark:text-white">CLOSER ELITE</strong> responde na hora.
                   </p>
                   <p>
                     • Se quiser ver 3 alternativas de fechamento e salvar uma delas como{' '}
-                    <strong className="text-[#090D16] dark:text-white">regra automática</strong>, clique no botão verde acima.
+                    <strong className="text-[#101828] dark:text-white">regra automática</strong>, clique no botão verde acima.
                   </p>
                 </div>
               )}
 
               {coachAnalysis && (
                 <div className="space-y-3.5 max-h-[430px] overflow-y-auto pr-1">
-                  <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-3.5 space-y-2 dark:border-slate-800 dark:bg-[#0D1321]">
+                  <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-3.5 space-y-2 dark:border-slate-800 dark:bg-[#0E131D]">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge variant="purple">{coachAnalysis.salesStage}</Badge>
                       <Badge variant="amber">{coachAnalysis.temperature}</Badge>
                     </div>
-                    <p className="text-xs font-semibold text-[#090D16] dark:text-white">
+                    <p className="text-xs font-semibold text-[#101828] dark:text-white">
                       {coachAnalysis.detectedObjection}
                     </p>
                     {coachAnalysis.hiddenBarrier && (
-                      <p className="text-xs text-[#64748B] dark:text-slate-400">
+                      <p className="text-xs text-[#667085] dark:text-slate-400">
                         Motivo real:{' '}
-                        <span className="text-[#475569] dark:text-slate-200">
+                        <span className="text-[#475467] dark:text-slate-200">
                           {coachAnalysis.hiddenBarrier}
                         </span>
                       </p>
                     )}
-                    <p className="text-xs text-[#475569] leading-relaxed dark:text-slate-300">
+                    <p className="text-xs text-[#475467] leading-relaxed dark:text-slate-300">
                       {coachAnalysis.tacticalAnalysis}
                     </p>
                   </div>
 
-                  <div className="divide-y divide-[#E2E5EB] rounded-[10px] border border-[#E2E5EB] bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#101726]">
+                  <div className="divide-y divide-[#EAECF0] rounded-[10px] border border-[#EAECF0] bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#111622]">
                     {(coachAnalysis.responses || []).map((item, idx) => (
                       <div key={idx} className="p-3.5 space-y-2.5">
-                        <p className="text-xs font-semibold text-[#090D16] dark:text-white">
+                        <p className="text-xs font-semibold text-[#101828] dark:text-white">
                           {idx + 1}. {item.technique}
                         </p>
-                        <p className="text-xs text-[#64748B] dark:text-slate-400">
+                        <p className="text-xs text-[#667085] dark:text-slate-400">
                           {item.whyItWorks}
                         </p>
-                        <div className="rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] p-2.5 text-xs text-[#090D16] whitespace-pre-wrap dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-100">
+                        <div className="rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] p-2.5 text-xs text-[#101828] whitespace-pre-wrap dark:border-slate-800 dark:bg-[#0E131D] dark:text-slate-100">
                           {item.message}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1187,7 +1163,7 @@ export function SimulatorTab({
                           >
                             {copiedIndex === idx ? (
                               <>
-                                <Check className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
+                                <Check className="h-3.5 w-3.5 text-[#16A36A]" aria-hidden="true" />
                                 <span>Copiado</span>
                               </>
                             ) : (
@@ -1224,10 +1200,10 @@ export function SimulatorTab({
             <div className="p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-sm font-semibold text-[#090D16] dark:text-white">
+                  <p className="text-sm font-semibold text-[#101828] dark:text-white">
                     Diagnóstico das suas Automações ({automations.length} regras)
                   </p>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  <p className="text-xs text-[#667085] dark:text-slate-400">
                     Veja se suas regras cadastradas dispararam na última fala.
                   </p>
                 </div>
@@ -1258,20 +1234,20 @@ export function SimulatorTab({
               )}
 
               {diagnostics.length === 0 ? (
-                <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-4 text-xs text-[#64748B] dark:border-slate-800 dark:bg-[#0D1321] dark:text-slate-400">
+                <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs text-[#667085] dark:border-slate-800 dark:bg-[#0E131D] dark:text-slate-400">
                   Envie uma mensagem como cliente no chat ao lado para ver quais regras dispararam e por quê.
                 </div>
               ) : (
-                <div className="divide-y divide-[#E2E5EB] rounded-[10px] border border-[#E2E5EB] bg-white px-3.5 max-h-[250px] overflow-y-auto dark:divide-slate-800 dark:border-slate-800 dark:bg-[#101726]">
+                <div className="divide-y divide-[#EAECF0] rounded-[10px] border border-[#EAECF0] bg-white px-3.5 max-h-[250px] overflow-y-auto dark:divide-slate-800 dark:border-slate-800 dark:bg-[#111622]">
                   {diagnostics.map((item) => (
                     <div key={item.ruleId} className="py-2.5 space-y-1">
                       <div className="flex items-center gap-2">
                         {item.triggered ? (
-                          <CheckCircle2 className="h-4 w-4 text-[#16A34A] shrink-0" aria-hidden="true" />
+                          <CheckCircle2 className="h-4 w-4 text-[#16A36A] shrink-0" aria-hidden="true" />
                         ) : (
-                          <XCircle className="h-4 w-4 text-[#94A3B8] shrink-0" aria-hidden="true" />
+                          <XCircle className="h-4 w-4 text-[#98A2B3] shrink-0" aria-hidden="true" />
                         )}
-                        <span className="text-xs font-semibold text-[#090D16] truncate dark:text-white">
+                        <span className="text-xs font-semibold text-[#101828] truncate dark:text-white">
                           {item.ruleName}
                         </span>
                         <Badge variant={item.triggered ? 'green' : 'gray'} className="ml-auto shrink-0">
@@ -1282,7 +1258,7 @@ export function SimulatorTab({
                         className={`text-xs ${
                           item.triggered
                             ? 'font-medium text-[#166534] dark:text-emerald-300'
-                            : 'text-[#64748B] dark:text-slate-400'
+                            : 'text-[#667085] dark:text-slate-400'
                         }`}
                       >
                         {item.triggered ? `DISPAROU: ${item.reason}` : item.reason}
@@ -1292,9 +1268,9 @@ export function SimulatorTab({
                 </div>
               )}
 
-              <div className="rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-[#0D1321]">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#090D16] dark:text-white">
-                  <Clock className="h-4 w-4 text-[#2563EB]" aria-hidden="true" />
+              <div className="rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-[#0E131D]">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#101828] dark:text-white">
+                  <Clock className="h-4 w-4 text-[#16A36A]" aria-hidden="true" />
                   <span>Testar Follow-up (Cliente ficou em silêncio)</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1305,8 +1281,8 @@ export function SimulatorTab({
                       onClick={() => setSilenceHours(h)}
                       className={`rounded-[6px] px-2.5 py-1 text-xs font-semibold font-mono tabular-nums cursor-pointer transition-colors duration-150 ${
                         silenceHours === h
-                          ? 'bg-[#090D16] text-white dark:bg-white dark:text-[#090D16]'
-                          : 'border border-[#E2E5EB] bg-white text-[#475569] hover:text-[#090D16] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-300'
+                          ? 'bg-[#16A36A] text-white'
+                          : 'border border-[#EAECF0] bg-white text-[#475467] hover:text-[#101828] dark:border-slate-700 dark:bg-[#111622] dark:text-slate-300'
                       }`}
                     >
                       {h}h
@@ -1329,10 +1305,10 @@ export function SimulatorTab({
           {rightTab === 'ai_customer' && (
             <div className="p-5 space-y-4">
               <div>
-                <p className="text-sm font-semibold text-[#090D16] dark:text-white">
+                <p className="text-sm font-semibold text-[#101828] dark:text-white">
                   Fazer a IA interpretar o Cliente (opcional)
                 </p>
-                <p className="text-xs text-[#64748B] dark:text-slate-400">
+                <p className="text-xs text-[#667085] dark:text-slate-400">
                   Escolha um perfil difícil para ver o cliente simulado falar e o CLOSER ELITE responder automaticamente.
                 </p>
               </div>
@@ -1348,7 +1324,7 @@ export function SimulatorTab({
               )}
 
               <div className="space-y-2">
-                <p className="text-xs font-medium text-[#475569] dark:text-slate-300">
+                <p className="text-xs font-medium text-[#475467] dark:text-slate-300">
                   Personalidade do cliente ({customerMood}):
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -1361,8 +1337,8 @@ export function SimulatorTab({
                         onClick={() => setPersonaId(p.id)}
                         className={`rounded-[8px] border px-3 py-2 text-xs font-medium text-left transition-colors duration-150 cursor-pointer ${
                           active
-                            ? 'border-[#090D16] bg-[#090D16] text-white dark:border-white dark:bg-white dark:text-[#090D16]'
-                            : 'border-[#E2E5EB] bg-white text-[#475569] hover:bg-[#F8F9FB] hover:text-[#090D16] dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-300 dark:hover:text-white'
+                            ? 'border-[#16A36A] bg-[#ECFDF5]/70 text-[#101828] font-semibold dark:border-emerald-500 dark:bg-[#16A36A]/15 dark:text-white'
+                            : 'border-[#EAECF0] bg-white text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828] dark:border-slate-700 dark:bg-[#0E131D] dark:text-slate-300 dark:hover:text-white'
                         }`}
                       >
                         {p.label}

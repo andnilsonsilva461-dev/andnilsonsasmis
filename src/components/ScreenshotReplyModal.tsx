@@ -385,7 +385,7 @@ export function ScreenshotReplyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#090D16]/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#101828]/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="screenshot-coach-title"
@@ -395,21 +395,21 @@ export function ScreenshotReplyModal({
         }
       }}
     >
-      <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[16px] border border-[#E2E5EB] bg-white shadow-2xl sm:max-h-[90dvh] sm:rounded-[12px] dark:border-slate-700 dark:bg-[#101726]">
+      <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[16px] border border-[#EAECF0] bg-white shadow-2xl sm:max-h-[90dvh] sm:rounded-[12px] dark:border-slate-700 dark:bg-[#111622]">
         {/* Sticky Header */}
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2E5EB] bg-[#F8F9FB] px-4 py-3.5 sm:px-5 sm:py-4 dark:border-slate-800 dark:bg-[#0D1321]">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#EAECF0] bg-[#F9FAFB] px-4 py-3.5 sm:px-5 sm:py-4 dark:border-slate-800 dark:bg-[#0E131D]">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-white text-[#16A34A] dark:border-slate-700 dark:bg-[#101726] dark:text-emerald-400">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] border border-[#EAECF0] bg-white text-[#16A36A] dark:border-slate-700 dark:bg-[#111622] dark:text-emerald-400">
               <Camera className="h-5 w-5 stroke-[1.75]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h3
                 id="screenshot-coach-title"
-                className="font-display text-sm sm:text-base font-bold text-[#090D16] dark:text-white leading-snug"
+                className="font-display text-sm sm:text-base font-semibold text-[#101828] dark:text-white leading-snug"
               >
                 Responder por Print (WhatsApp fora do ar)
               </h3>
-              <p className="text-xs text-[#475569] dark:text-slate-400">
+              <p className="text-xs text-[#475467] dark:text-slate-400">
                 Envie o print do que o cliente disse e o agente gera exatamente o que você deve responder.
               </p>
             </div>
@@ -430,17 +430,17 @@ export function ScreenshotReplyModal({
         {/* Scrollable Content */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-6 sm:p-5">
           {context?.phone && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0D1321]">
-              <span className="text-[#475569] dark:text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0E131D]">
+              <span className="text-[#475467] dark:text-slate-300">
                 Conversa vinculada:{' '}
-                <strong className="text-[#090D16] dark:text-white">
+                <strong className="text-[#101828] dark:text-white">
                   {context.leadName || formatPhoneDisplay(context.phone)}
                 </strong>{' '}
-                <span className="font-mono text-[#64748B] dark:text-slate-400">
+                <span className="font-mono text-[#667085] dark:text-slate-400">
                   ({formatPhoneDisplay(context.phone)})
                 </span>
               </span>
-              <span className="text-[#64748B] dark:text-slate-400">
+              <span className="text-[#667085] dark:text-slate-400">
                 Preços e histórico do lead aplicados automaticamente
               </span>
             </div>
@@ -462,8 +462,8 @@ export function ScreenshotReplyModal({
             }}
             className={`rounded-[10px] border border-dashed p-4 sm:p-5 text-center transition-colors ${
               dragging
-                ? 'border-[#16A34A] bg-[#DCFCE7]/30 dark:bg-[#16A34A]/10'
-                : 'border-[#CBD5E1] bg-[#F8F9FB] hover:border-[#94A3B8] dark:border-slate-700 dark:bg-[#0D1321]'
+                ? 'border-[#16A36A] bg-[#ECFDF5]/60 dark:bg-[#16A36A]/10'
+                : 'border-[#D0D5DD] bg-[#F9FAFB] hover:border-[#98A2B3] dark:border-slate-700 dark:bg-[#0E131D]'
             }`}
           >
             <input
@@ -482,7 +482,7 @@ export function ScreenshotReplyModal({
             />
 
             <div className="space-y-2.5">
-              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-white text-[#16A34A] dark:border-slate-700 dark:bg-[#101726] dark:text-emerald-400">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-[8px] border border-[#EAECF0] bg-white text-[#16A36A] dark:border-slate-700 dark:bg-[#111622] dark:text-emerald-400">
                 {processingFiles ? (
                   <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
                 ) : (
@@ -490,27 +490,27 @@ export function ScreenshotReplyModal({
                 )}
               </div>
 
-              <p className="text-sm font-semibold text-[#090D16] dark:text-white">
+              <p className="text-sm font-semibold text-[#101828] dark:text-white">
                 <span className="sm:hidden">Toque abaixo para enviar o print da galeria</span>
                 <span className="hidden sm:inline">
                   Arraste o(s) print(s) aqui ou aperte{' '}
-                  <kbd className="rounded-[6px] border border-[#E2E5EB] bg-white px-1.5 py-0.5 font-mono text-xs text-[#090D16] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100">
+                  <kbd className="rounded-[6px] border border-[#EAECF0] bg-white px-1.5 py-0.5 font-mono text-xs text-[#101828] dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100">
                     Ctrl+V
                   </kbd>{' '}
                   para colar
                 </span>
               </p>
 
-              <p className="text-xs text-[#64748B] dark:text-slate-400">
+              <p className="text-xs text-[#667085] dark:text-slate-400">
                 Aceita até {MAX_IMAGES} imagens da conversa do cliente (PNG, JPG ou WEBP).
               </p>
 
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <label
                   htmlFor={fileInputId}
-                  className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded-[8px] border border-[#E2E5EB] bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#090D16] transition-colors hover:border-slate-300 hover:bg-[#F8F9FB] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[44px] sm:min-h-[36px] cursor-pointer items-center justify-center gap-2 rounded-[8px] border border-[#EAECF0] bg-white px-4 py-2 text-xs sm:text-sm font-medium text-[#101828] transition-colors hover:border-slate-300 hover:bg-[#F9FAFB] dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
-                  <ImagePlus className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
+                  <ImagePlus className="h-4 w-4 text-[#16A36A]" aria-hidden="true" />
                   <span>{processingFiles ? 'Carregando imagem...' : 'Escolher print da galeria'}</span>
                 </label>
 
@@ -533,14 +533,14 @@ export function ScreenshotReplyModal({
           {/* Image Thumbnails */}
           {images.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-[#64748B] dark:text-slate-400">
+              <div className="flex items-center justify-between text-xs text-[#667085] dark:text-slate-400">
                 <span className="font-mono tabular-nums">
                   {images.length} {images.length === 1 ? 'print anexado' : 'prints anexados'} (máx. {MAX_IMAGES})
                 </span>
                 <button
                   type="button"
                   onClick={() => setImages([])}
-                  className="cursor-pointer py-1 font-medium text-[#475569] underline hover:text-[#090D16] dark:text-slate-300 dark:hover:text-white"
+                  className="cursor-pointer py-1 font-medium text-[#475467] underline hover:text-[#101828] dark:text-slate-300 dark:hover:text-white"
                 >
                   Limpar imagens
                 </button>
@@ -549,16 +549,16 @@ export function ScreenshotReplyModal({
                 {images.map((img, index) => (
                   <div
                     key={img.id}
-                    className="relative overflow-hidden rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] dark:border-slate-800 dark:bg-[#0D1321]"
+                    className="relative overflow-hidden rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] dark:border-slate-800 dark:bg-[#0E131D]"
                   >
                     <img
                       src={img.previewUrl}
                       alt={`Print ${index + 1} da conversa`}
                       referrerPolicy="no-referrer"
-                      className="h-28 sm:h-36 w-full bg-[#F3F4F6] object-contain dark:bg-[#0A0F1A]"
+                      className="h-28 sm:h-36 w-full bg-[#F9FAFB] object-contain dark:bg-[#0B0F17]"
                     />
-                    <div className="flex items-center justify-between gap-2 border-t border-[#E2E5EB] px-2.5 py-1.5 text-xs dark:border-slate-800">
-                      <span className="truncate font-medium text-[#475569] dark:text-slate-300">
+                    <div className="flex items-center justify-between gap-2 border-t border-[#EAECF0] px-2.5 py-1.5 text-xs dark:border-slate-800">
+                      <span className="truncate font-medium text-[#475467] dark:text-slate-300">
                         Print {index + 1}
                       </span>
                       <button
@@ -567,7 +567,7 @@ export function ScreenshotReplyModal({
                           setImages((prev) => prev.filter((item) => item.id !== img.id))
                         }
                         aria-label={`Remover print ${index + 1}`}
-                        className="inline-flex h-8 w-8 sm:h-6 sm:w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[#64748B] hover:bg-[#FEE2E2]/60 hover:text-[#DC2626] dark:text-slate-400"
+                        className="inline-flex h-8 w-8 sm:h-6 sm:w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[#667085] hover:bg-[#FEE2E2]/60 hover:text-[#DC2626] dark:text-slate-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -596,10 +596,10 @@ export function ScreenshotReplyModal({
               </Select>
             ) : (
               <div className="space-y-1.5">
-                <span className="block text-xs font-semibold text-[#475569] dark:text-slate-300">
+                <span className="block text-xs font-medium text-[#344054] dark:text-slate-300">
                   Agente que vai sugerir a resposta
                 </span>
-                <div className="flex min-h-[42px] sm:h-10 items-center rounded-[8px] border border-[#E2E5EB] bg-[#F8F9FB] px-3 text-xs text-[#64748B] dark:border-slate-700 dark:bg-[#0D1321] dark:text-slate-400">
+                <div className="flex min-h-[42px] sm:h-10 items-center rounded-[8px] border border-[#EAECF0] bg-[#F9FAFB] px-3 text-xs text-[#667085] dark:border-slate-700 dark:bg-[#0E131D] dark:text-slate-400">
                   Consultor Padrão Outvance (nenhum agente extra cadastrado)
                 </div>
               </div>
@@ -631,7 +631,7 @@ export function ScreenshotReplyModal({
                 Limpar e enviar outro print
               </Button>
             ) : (
-              <span className="text-xs text-[#64748B] dark:text-slate-400">
+              <span className="text-xs text-[#667085] dark:text-slate-400">
                 <span className="hidden sm:inline">
                   Dica: você pode colar prints direto da área de transferência com Ctrl+V.
                 </span>
@@ -664,32 +664,32 @@ export function ScreenshotReplyModal({
 
           {/* Result Panel */}
           {coachData && (
-            <div className="space-y-4 border-t border-[#E2E5EB] pt-4 dark:border-slate-800">
-              <div className="grid grid-cols-1 gap-0 rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#E2E5EB] dark:divide-slate-800 dark:border-slate-800 dark:bg-[#0D1321]">
+            <div className="space-y-4 border-t border-[#EAECF0] pt-4 dark:border-slate-800">
+              <div className="grid grid-cols-1 gap-0 rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#EAECF0] dark:divide-slate-800 dark:border-slate-800 dark:bg-[#0E131D]">
                 <div className="space-y-1.5 p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#64748B] dark:text-slate-400">
+                    <span className="text-xs font-semibold text-[#667085] dark:text-slate-400">
                       O que o cliente disse no print
                     </span>
                     <Badge variant="blue">{coachData.result.detectedStage}</Badge>
                   </div>
-                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#090D16] dark:text-slate-200">
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#101828] dark:text-slate-200">
                     {coachData.result.clientTranscript}
                   </p>
                 </div>
 
                 <div className="space-y-1.5 p-3.5">
-                  <span className="block text-xs font-semibold text-[#64748B] dark:text-slate-400">
+                  <span className="block text-xs font-semibold text-[#667085] dark:text-slate-400">
                     Leitura do agente ({coachData.agentUsed.name})
                   </span>
-                  <p className="text-xs leading-relaxed text-[#475569] dark:text-slate-300">
+                  <p className="text-xs leading-relaxed text-[#475467] dark:text-slate-300">
                     {coachData.result.strategySummary}
                   </p>
                 </div>
               </div>
 
               {/* Main Suggested Reply */}
-              <div className="space-y-2.5 rounded-[10px] border border-[#16A34A]/35 bg-[#DCFCE7]/30 p-3.5 sm:p-4 dark:border-emerald-700/60 dark:bg-[#16A34A]/10">
+              <div className="space-y-2.5 rounded-[10px] border border-[#16A36A]/35 bg-[#ECFDF5]/60 p-3.5 sm:p-4 dark:border-emerald-700/60 dark:bg-[#16A36A]/10">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <label
                     htmlFor="screenshot-suggested-reply"
@@ -745,7 +745,7 @@ export function ScreenshotReplyModal({
               {/* Alternative Replies */}
               {coachData.result.alternativeReplies.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-[#475569] dark:text-slate-300">
+                  <p className="text-xs font-semibold text-[#475467] dark:text-slate-300">
                     Outras opções de resposta
                   </p>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -754,11 +754,11 @@ export function ScreenshotReplyModal({
                       return (
                         <div
                           key={altKey}
-                          className="flex flex-col justify-between space-y-2 rounded-[10px] border border-[#E2E5EB] bg-[#F8F9FB] p-3.5 dark:border-slate-800 dark:bg-[#0D1321]"
+                          className="flex flex-col justify-between space-y-2 rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-3.5 dark:border-slate-800 dark:bg-[#0E131D]"
                         >
                           <div className="space-y-1.5">
                             <Badge variant="purple">{alt.label}</Badge>
-                            <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#090D16] dark:text-slate-200">
+                            <p className="whitespace-pre-wrap text-xs leading-relaxed text-[#101828] dark:text-slate-200">
                               {alt.message}
                             </p>
                           </div>
@@ -772,7 +772,7 @@ export function ScreenshotReplyModal({
                             >
                               {copiedKey === altKey ? (
                                 <>
-                                  <Check className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
+                                  <Check className="h-3.5 w-3.5 text-[#16A36A]" aria-hidden="true" />
                                   <span>Copiado</span>
                                 </>
                               ) : (

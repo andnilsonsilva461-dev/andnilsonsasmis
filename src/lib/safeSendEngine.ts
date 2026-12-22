@@ -101,8 +101,17 @@ export interface SafeSendValidationOutcome {
 }
 
 export function normalizePhoneE164Digits(raw: string): string {
-  const digits = String(raw || '').replace(/\D/g, '');
+  let digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0') && (digits.length === 11 || digits.length === 12)) {
+    digits = digits.slice(1);
+  }
+  if (digits.startsWith('550') && (digits.length === 13 || digits.length === 14)) {
+    digits = `55${digits.slice(3)}`;
+  }
   if ((digits.length === 10 || digits.length === 11) && !digits.startsWith('55')) {
     return `55${digits}`;
   }
@@ -325,29 +334,13 @@ export function validateAndAuthorizeOutboundSend(
       detail: input.template ? `Modelo "${input.template.name}" ativo.` : 'Envio direto / agente IA.',
     });
 
-    // Etapa 6: Limite diário da conexão e do plano
-    const effectiveDailyLimit = Math.max(1, input.instance.dailyLimit || 250);
-    if (input.mode === 'real' && input.instance.sentToday >= effectiveDailyLimit) {
-      return fail(
-        6,
-        'Limite diário da conexão',
-        'INSTANCE_DAILY_LIMIT_REACHED',
-        `Limite diário da conexão "${input.instance.name}" atingido (${input.instance.sentToday}/${effectiveDailyLimit}).`
-      );
-    }
-    if (input.mode === 'real' && input.ownerSentToday >= input.planDailyLimit) {
-      return fail(
-        6,
-        'Limite diário do plano',
-        'PLAN_DAILY_LIMIT_REACHED',
-        `Limite diário do workspace atingido (${input.ownerSentToday}/${input.planDailyLimit}).`
-      );
-    }
+    // Etapa 6: Monitoramento real do provedor (sem limite diário artificial interno)
+    const effectiveDailyLimit = 0;
     steps.push({
       step: 6,
-      name: 'Limites diários de estabilidade',
+      name: 'Monitoramento contínuo da conexão e provedor',
       passed: true,
-      detail: `Uso atual ${input.instance.sentToday}/${effectiveDailyLimit}.`,
+      detail: `Sem teto diário fixo interno · ${input.instance.sentToday} envio(s) registrado(s) hoje.`,
     });
 
     // Etapa 7: Idempotência e proteção contra duplicidade/concorrência

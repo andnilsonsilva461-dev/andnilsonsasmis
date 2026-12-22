@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Menu, AlertCircle, X, BellRing, UserCheck, QrCode } from 'lucide-react';
+import { Menu, AlertCircle, X, BellRing, UserCheck, QrCode, Lock, Check } from 'lucide-react';
 import {
   auth,
   formatFirebaseAuthError,
@@ -8,7 +8,13 @@ import {
   signOutAccount,
 } from './lib/firebase';
 import { apiFetch, ApiError } from './lib/apiClient';
-import type { SaaSPlanId } from './lib/plans';
+import {
+  ESCALA_ONLY_TAB_INFO,
+  ESCALA_REQUIRED_MESSAGE,
+  isEscalaPlan,
+  isTabAllowedForPlan,
+  type SaaSPlanId,
+} from './lib/plans';
 import {
   normalizePhoneBR,
   pickMessageFromPool,
@@ -16,6 +22,8 @@ import {
   resolveEffectivePool,
 } from './lib/spintax';
 import type { ParsedCsvLead } from './lib/csvLeadParser';
+import { isLegalProcessExclusiveUser } from './lib/legalProcess';
+import { isSiteStudioExclusiveUser } from './lib/siteStudioAccess';
 import {
   canExecuteRuleForLead,
   findUnansweredFollowups,
@@ -43,6 +51,9 @@ import type {
   LeadAIConfig,
   LeadDecisionLog,
   LeadStage,
+  LegalClientRecord,
+  LegalConsultationLog,
+  LegalProcessConfig,
   MessageLog,
   MessageTemplate,
   SaaSUsage,
@@ -63,23 +74,30 @@ import { AutomationsTab, type AutomationRuleInput } from './components/Automatio
 import { AIAgentsTab } from './components/AIAgentsTab';
 import { SimulatorTab } from './components/SimulatorTab';
 import { InboxTab } from './components/InboxTab';
+import { ReportsTab } from './components/ReportsTab';
 import { BillingTab } from './components/BillingTab';
+import { SettingsTab } from './components/SettingsTab';
 import { AdminApprovalsTab } from './components/AdminApprovalsTab';
 import { LeadConfigDrawer } from './components/LeadConfigDrawer';
+import { LegalProcessTab } from './components/LegalProcessTab';
+import { SiteStudioTab } from './components/SiteStudioTab';
 
 const TAB_TITLES: Record<WorkspaceTab, string> = {
-  overview: 'Visão Geral',
-  connections: '1. Conectar WhatsApp',
-  leads: '2. Base de Leads',
-  templates: 'Modelos de Envio',
-  campaigns: '3. Campanhas & Disparos',
-  automations: '4. Automações & Follow-up',
-  ai_agents: 'Agentes IA & Funil Autônomo',
-  simulator: '5. Teste de Conversa & Agente IA',
+  overview: 'Visão geral',
+  connections: 'Conexões WhatsApp',
+  leads: 'Base de leads',
+  templates: 'Modelos de envio',
+  campaigns: 'Campanhas',
+  automations: 'Automações',
+  ai_agents: 'Agentes IA',
+  simulator: 'Testes e agente IA',
   inbox: 'Conversas (Inbox)',
-  billing: 'Plano & Limites',
-  admin: 'Painel Admin',
-  security: 'Central de Segurança',
+  legal_process: 'Processos (DataJud)',
+  site_studio: 'Site com IA',
+  reports: 'Relatórios',
+  billing: 'Plano e limites',
+  settings: 'Configurações',
+  admin: 'Painel administrativo',
 };
 
 interface BootstrapResponse {
@@ -101,6 +119,9 @@ interface BootstrapResponse {
   agentNotices?: AgentNotice[];
   leadAiConfigs?: LeadAIConfig[];
   leadDecisionLogs?: LeadDecisionLog[];
+  legalProcessConfig?: LegalProcessConfig | null;
+  legalClients?: LegalClientRecord[];
+  legalConsultations?: LegalConsultationLog[];
 }
 
 export default function App() {
@@ -149,6 +170,9 @@ export default function App() {
   const [agentNotices, setAgentNotices] = useState<AgentNotice[]>([]);
   const [leadAiConfigs, setLeadAiConfigs] = useState<LeadAIConfig[]>([]);
   const [leadDecisionLogs, setLeadDecisionLogs] = useState<LeadDecisionLog[]>([]);
+  const [legalProcessConfig, setLegalProcessConfig] = useState<LegalProcessConfig | null>(null);
+  const [legalClients, setLegalClients] = useState<LegalClientRecord[]>([]);
+  const [legalConsultations, setLegalConsultations] = useState<LegalConsultationLog[]>([]);
   const [configDrawerLead, setConfigDrawerLead] = useState<{
     leadId: string;
     phone: string;
@@ -165,6 +189,13 @@ export default function App() {
     showUpgrade?: boolean;
     authExpired?: boolean;
   } | null>(null);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   const [liveSessions, setLiveSessions] = useState<Record<string, LiveSessionVisual>>({});
   const processedInboundIds = useRef<Set<string>>(new Set());
@@ -178,6 +209,7 @@ export default function App() {
   const campaignsRef = useRef<Campaign[]>([]);
   const messagesRef = useRef<MessageLog[]>([]);
   const aiLeadSessionsRef = useRef<AILeadSession[]>([]);
+  const profilePlanRef = useRef<string>('pro');
 
   useEffect(() => {
     automationsRef.current = automations;
@@ -188,6 +220,7 @@ export default function App() {
     campaignsRef.current = campaigns;
     messagesRef.current = messages;
     aiLeadSessionsRef.current = aiLeadSessions;
+    profilePlanRef.current = profile?.plan || 'pro';
   }, [
     automations,
     automationLogs,
@@ -197,6 +230,7 @@ export default function App() {
     campaigns,
     messages,
     aiLeadSessions,
+    profile?.plan,
   ]);
 
   const reportErrorBanner = useCallback((err: unknown) => {
@@ -210,6 +244,8 @@ export default function App() {
       setWorkspaceBanner({ message: err.message });
     }
   }, []);
+
+  const refreshInFlightRef = useRef(false);
 
   const loadWorkspace = useCallback(async () => {
     setDataLoading(true);
@@ -232,6 +268,9 @@ export default function App() {
       setAgentNotices(data.agentNotices || []);
       setLeadAiConfigs(data.leadAiConfigs || []);
       setLeadDecisionLogs(data.leadDecisionLogs || []);
+      setLegalProcessConfig(data.legalProcessConfig || null);
+      setLegalClients(data.legalClients || []);
+      setLegalConsultations(data.legalConsultations || []);
       setWorkspaceBanner(null);
     } catch (err) {
       reportErrorBanner(err);
@@ -240,31 +279,92 @@ export default function App() {
     }
   }, [reportErrorBanner]);
 
+  useEffect(() => {
+    if (
+      activeTab === 'legal_process' &&
+      profile &&
+      !isLegalProcessExclusiveUser(profile.email || user?.email)
+    ) {
+      setActiveTab('overview');
+    }
+    if (
+      activeTab === 'site_studio' &&
+      profile &&
+      !isSiteStudioExclusiveUser(profile.email || user?.email)
+    ) {
+      setActiveTab('overview');
+    }
+  }, [activeTab, profile, user?.email]);
+
   const refreshAiWorkspace = useCallback(async () => {
-    if (!user) return;
+    if (!user || refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     try {
-      const data = await apiFetch<{
-        leads: Lead[];
-        campaigns: Campaign[];
-        messages: MessageLog[];
-        aiAgents: AIAgent[];
-        aiLeadSessions: AILeadSession[];
-        aiAgentErrors: AIAgentErrorLog[];
-        agentNotices?: AgentNotice[];
-        leadAiConfigs?: LeadAIConfig[];
-        leadDecisionLogs?: LeadDecisionLog[];
-      }>('/api/saas/ai/workspace');
-      if (data.leads) setLeads(data.leads);
-      if (data.campaigns) setCampaigns(data.campaigns);
-      if (data.messages) setMessages(data.messages);
-      if (data.aiAgents) setAiAgents(data.aiAgents);
-      if (data.aiLeadSessions) setAiLeadSessions(data.aiLeadSessions);
-      if (data.aiAgentErrors) setAiAgentErrors(data.aiAgentErrors);
-      if (data.agentNotices) setAgentNotices(data.agentNotices);
-      if (data.leadAiConfigs) setLeadAiConfigs(data.leadAiConfigs);
-      if (data.leadDecisionLogs) setLeadDecisionLogs(data.leadDecisionLogs);
-    } catch {
-      // ignore transient background refresh error
+      const isLegalExclusive = isLegalProcessExclusiveUser(user.email);
+      if (!isEscalaPlan(profilePlanRef.current)) {
+        try {
+          const data = await apiFetch<BootstrapResponse>('/api/saas/bootstrap');
+          if (data.profile) setProfile(data.profile);
+          if (data.instances) setInstances(data.instances);
+          if (data.leads) setLeads(data.leads);
+          if (data.campaigns) setCampaigns(data.campaigns);
+          if (data.messages) setMessages(data.messages);
+          if (data.aiLeadSessions) setAiLeadSessions(data.aiLeadSessions);
+          if (data.agentNotices) setAgentNotices(data.agentNotices);
+          if (isLegalExclusive) {
+            if (data.legalProcessConfig !== undefined) {
+              setLegalProcessConfig(data.legalProcessConfig || null);
+            }
+            if (data.legalClients) setLegalClients(data.legalClients);
+            if (data.legalConsultations) setLegalConsultations(data.legalConsultations);
+          }
+        } catch {
+          // Silent background refresh
+        }
+        return;
+      }
+      try {
+        const data = await apiFetch<{
+          instances?: WhatsAppInstance[];
+          leads: Lead[];
+          campaigns: Campaign[];
+          messages: MessageLog[];
+          aiAgents: AIAgent[];
+          aiLeadSessions: AILeadSession[];
+          aiAgentErrors: AIAgentErrorLog[];
+          agentNotices?: AgentNotice[];
+          leadAiConfigs?: LeadAIConfig[];
+          leadDecisionLogs?: LeadDecisionLog[];
+        }>('/api/saas/ai/workspace');
+        if (data.instances) setInstances(data.instances);
+        if (data.leads) setLeads(data.leads);
+        if (data.campaigns) setCampaigns(data.campaigns);
+        if (data.messages) setMessages(data.messages);
+        if (data.aiAgents) setAiAgents(data.aiAgents);
+        if (data.aiLeadSessions) setAiLeadSessions(data.aiLeadSessions);
+        if (data.aiAgentErrors) setAiAgentErrors(data.aiAgentErrors);
+        if (data.agentNotices) setAgentNotices(data.agentNotices);
+        if (data.leadAiConfigs) setLeadAiConfigs(data.leadAiConfigs);
+        if (data.leadDecisionLogs) setLeadDecisionLogs(data.leadDecisionLogs);
+        if (isLegalExclusive) {
+          apiFetch<{
+            ok: boolean;
+            config?: LegalProcessConfig;
+            clients?: LegalClientRecord[];
+            consultations?: LegalConsultationLog[];
+          }>('/api/saas/legal-process/state')
+            .then((legalRes) => {
+              if (legalRes.config) setLegalProcessConfig(legalRes.config);
+              if (legalRes.clients) setLegalClients(legalRes.clients);
+              if (legalRes.consultations) setLegalConsultations(legalRes.consultations);
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // ignore transient background refresh error
+      }
+    } finally {
+      refreshInFlightRef.current = false;
     }
   }, [user]);
 
@@ -301,6 +401,9 @@ export default function App() {
         setAgentNotices([]);
         setLeadAiConfigs([]);
         setLeadDecisionLogs([]);
+        setLegalProcessConfig(null);
+        setLegalClients([]);
+        setLegalConsultations([]);
         setDataLoading(false);
       }
     });
@@ -519,6 +622,9 @@ export default function App() {
       body: string;
       skipHumanDelay?: boolean;
     }): Promise<{ matchedRules: string[]; executedCount: number; details: string[] }> => {
+      if (!isEscalaPlan(profilePlanRef.current)) {
+        return { matchedRules: [], executedCount: 0, details: [] };
+      }
       const cleanPhone = normalizePhoneBR(params.phone);
       const matchedLead = leadsRef.current.find(
         (l) => l.id === params.leadId || normalizePhoneBR(l.phone) === cleanPhone
@@ -600,6 +706,13 @@ export default function App() {
     message: string;
   }> => {
     if (!user) return { scanned: 0, executed: 0, message: 'Sessão não autenticada.' };
+    if (!isEscalaPlan(profilePlanRef.current)) {
+      return {
+        scanned: 0,
+        executed: 0,
+        message: ESCALA_REQUIRED_MESSAGE,
+      };
+    }
 
     const hasConnectedReal = instancesRef.current.some(
       (i) =>
@@ -936,9 +1049,9 @@ export default function App() {
     return () => clearInterval(timer);
   }, [user, activeTab, instances, liveSessions, syncInstanceStatus]);
 
-  // Periodic background watcher for silence-timeout follow-up automations
+  // Periodic background watcher for silence-timeout follow-up automations (Plano Escala only)
   useEffect(() => {
-    if (!user || !autoEngineEnabled) return;
+    if (!user || !autoEngineEnabled || !isEscalaPlan(profile?.plan)) return;
     const hasTimeoutRules = automations.some(
       (r) => r.enabled && r.triggerType === 'no_reply_timeout'
     );
@@ -949,7 +1062,7 @@ export default function App() {
     }, 15000);
 
     return () => clearInterval(timer);
-  }, [user, autoEngineEnabled, automations, runSilenceFollowupScan]);
+  }, [user, profile?.plan, autoEngineEnabled, automations, runSilenceFollowupScan]);
 
   // Live refresh when viewing AI Agents, Inbox, Campaigns or while any controlled campaign is running
   useEffect(() => {
@@ -960,11 +1073,12 @@ export default function App() {
       activeTab !== 'ai_agents' &&
       activeTab !== 'inbox' &&
       activeTab !== 'campaigns' &&
-      activeTab !== 'templates'
+      activeTab !== 'templates' &&
+      activeTab !== 'legal_process'
     ) {
       return;
     }
-    if (activeTab === 'inbox') {
+    if (activeTab === 'inbox' || activeTab === 'legal_process') {
       refreshAiWorkspace().catch(() => {});
     }
     const intervalMs = hasRunningCampaign || activeTab === 'inbox' ? 3500 : 8000;
@@ -1029,7 +1143,7 @@ export default function App() {
     gatewayUrl: string;
     gatewayApiKey: string;
     gatewayInstanceName: string;
-    dailyLimit: number;
+    dailyLimit?: number;
   }): Promise<string> {
     try {
       const res = await apiFetch<{ instance: WhatsAppInstance }>('/api/saas/instances', {
@@ -1081,22 +1195,44 @@ export default function App() {
           pairingCode?: string | null;
           phoneNumber?: string;
           pushName?: string;
+          lastError?: string;
         }>('/api/whatsapp/baileys/connect', {
           method: 'POST',
           body: JSON.stringify({ instanceId: inst.id, pairingPhone }),
         });
 
+        const nextStatus = data.status || 'connecting';
+        const nextErr = data.lastError || '';
         setLiveSessions((prev) => ({
           ...prev,
           [inst.id]: {
-            status: data.status || 'connecting',
+            status: nextStatus,
             qrDataUrl: data.qrDataUrl || null,
             pairingCode: data.pairingCode || null,
             phoneNumber: data.phoneNumber || inst.phoneNumber,
             pushName: data.pushName || inst.pushName,
-            lastError: '',
+            lastError: nextErr,
           },
         }));
+        if (nextStatus === 'connected' || nextStatus === 'error' || nextStatus === 'qr_ready') {
+          const afterRes = await apiFetch<{ instance: WhatsAppInstance }>(
+            `/api/saas/instances/${encodeURIComponent(inst.id)}`,
+            {
+              method: 'PATCH',
+              body: JSON.stringify({
+                status: nextStatus,
+                phoneNumber: data.phoneNumber || inst.phoneNumber,
+                pushName: data.pushName || inst.pushName,
+                lastError: nextErr,
+              }),
+            }
+          ).catch(() => null);
+          if (afterRes?.instance) {
+            setInstances((prev) =>
+              prev.map((i) => (i.id === afterRes.instance.id ? afterRes.instance : i))
+            );
+          }
+        }
       } else {
         const data = await apiFetch<{
           ok: boolean;
@@ -1106,6 +1242,7 @@ export default function App() {
         }>('/api/whatsapp/gateway/connect', {
           method: 'POST',
           body: JSON.stringify({
+            instanceId: inst.id,
             engine: inst.engine,
             gatewayUrl: inst.gatewayUrl,
             gatewayApiKey: inst.gatewayApiKey,
@@ -1402,6 +1539,32 @@ export default function App() {
     setLeads((prev) => prev.filter((l) => l.id !== lead.id));
   }
 
+  async function handleNormalizeLeadPhones() {
+    const res = await apiFetch<{
+      ok: boolean;
+      checkedCount: number;
+      fixedCount: number;
+      invalidCount: number;
+    }>('/api/saas/leads/normalize-phones', {
+      method: 'POST',
+    });
+    await loadWorkspace();
+    return res;
+  }
+
+  async function handleUpdateLeadPhone(lead: Lead, phone: string) {
+    const res = await apiFetch<{ ok: boolean; lead: Lead }>(
+      `/api/saas/leads/${encodeURIComponent(lead.id)}/phone`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ phone }),
+      }
+    );
+    if (res.lead) {
+      setLeads((prev) => prev.map((l) => (l.id === res.lead.id ? res.lead : l)));
+    }
+  }
+
   async function handleCreateCampaign(data: {
     name: string;
     instanceId: string;
@@ -1425,14 +1588,16 @@ export default function App() {
     templateSelectionMode?: TemplateSelectionMode;
     selectedTemplateIds?: string[];
     selectedTemplateCategory?: string;
-  }) {
+  }): Promise<Campaign | null> {
     const res = await apiFetch<{ campaign: Campaign }>('/api/saas/campaigns', {
       method: 'POST',
       body: JSON.stringify(data),
     });
     if (res.campaign) {
       setCampaigns((prev) => [res.campaign, ...prev]);
+      return res.campaign;
     }
+    return null;
   }
 
   async function handleStartCampaign(campaignId: string) {
@@ -1463,6 +1628,19 @@ export default function App() {
     if (res.campaign) {
       setCampaigns((prev) => prev.map((c) => (c.id === res.campaign.id ? res.campaign : c)));
     }
+  }
+
+  async function handleRetryFailedCampaign(
+    campaignId: string
+  ): Promise<{ requeuedCount?: number; campaign?: Campaign }> {
+    const res = await apiFetch<{ requeuedCount?: number; campaign?: Campaign }>(
+      `/api/saas/campaigns/${encodeURIComponent(campaignId)}/retry-failed`,
+      { method: 'POST' }
+    );
+    if (res.campaign) {
+      setCampaigns((prev) => prev.map((c) => (c.id === res.campaign!.id ? res.campaign! : c)));
+    }
+    return res;
   }
 
   async function handleCancelCampaign(campaignId: string) {
@@ -1536,8 +1714,29 @@ export default function App() {
     name: string;
     companyName: string;
     specialty: string;
+    agentCategory?: AIAgent['agentCategory'];
+    businessNiche?: string;
+    targetAudience?: string;
     pricingCatalog: string;
+    knowledgeBase?: string;
+    objectionPlaybook?: string;
+    closingGoal?: string;
+    forbiddenTopics?: string;
+    pricePolicyMode?: AIAgent['pricePolicyMode'];
     systemGuidelines: string;
+    responseLength?: AIAgent['responseLength'];
+    maxReplyChars?: number;
+    maxSentences?: number;
+    maxQuestionsPerReply?: number;
+    toneOfVoice?: AIAgent['toneOfVoice'];
+    useEmojis?: boolean;
+    responseDelayMinSec?: number;
+    responseDelayMaxSec?: number;
+    debounceSeconds?: number;
+    simulateTyping?: boolean;
+    autoReplyMode?: AIAgent['autoReplyMode'];
+    businessHoursStart?: number;
+    businessHoursEnd?: number;
     enabled: boolean;
   }): Promise<AIAgent | null> {
     const res = await apiFetch<{ agent: AIAgent }>('/api/saas/ai/agents', {
@@ -1557,8 +1756,29 @@ export default function App() {
       name?: string;
       companyName?: string;
       specialty?: string;
+      agentCategory?: AIAgent['agentCategory'];
+      businessNiche?: string;
+      targetAudience?: string;
       pricingCatalog?: string;
+      knowledgeBase?: string;
+      objectionPlaybook?: string;
+      closingGoal?: string;
+      forbiddenTopics?: string;
+      pricePolicyMode?: AIAgent['pricePolicyMode'];
       systemGuidelines?: string;
+      responseLength?: AIAgent['responseLength'];
+      maxReplyChars?: number;
+      maxSentences?: number;
+      maxQuestionsPerReply?: number;
+      toneOfVoice?: AIAgent['toneOfVoice'];
+      useEmojis?: boolean;
+      responseDelayMinSec?: number;
+      responseDelayMaxSec?: number;
+      debounceSeconds?: number;
+      simulateTyping?: boolean;
+      autoReplyMode?: AIAgent['autoReplyMode'];
+      businessHoursStart?: number;
+      businessHoursEnd?: number;
       enabled?: boolean;
     }
   ): Promise<AIAgent | null> {
@@ -1591,27 +1811,30 @@ export default function App() {
     }
   }
 
-  async function handleHumanTakeoverByPhone(phone: string) {
+  async function handleHumanTakeoverByPhone(
+    phone: string,
+    options?: {
+      createIfMissing?: boolean;
+      leadId?: string;
+      leadName?: string;
+      instanceId?: string;
+    }
+  ) {
     const res = await apiFetch<{ session: AILeadSession | null }>(
       '/api/saas/ai/sessions/by-phone/takeover',
       {
         method: 'POST',
-        body: JSON.stringify({ phone }),
+        body: JSON.stringify({ phone, ...(options || {}) }),
       }
     );
     if (res.session) {
-      setAiLeadSessions((prev) =>
-        prev.map((s) => (s.id === res.session!.id ? res.session! : s))
-      );
+      setAiLeadSessions((prev) => {
+        const exists = prev.some((s) => s.id === res.session!.id);
+        return exists
+          ? prev.map((s) => (s.id === res.session!.id ? res.session! : s))
+          : [res.session!, ...prev];
+      });
     }
-  }
-
-  async function handleBulkSessionControl(action: 'pause_all' | 'resume_all') {
-    await apiFetch('/api/saas/ai/sessions/bulk-control', {
-      method: 'POST',
-      body: JSON.stringify({ action }),
-    });
-    await refreshAiWorkspace();
   }
 
   async function handleActivateResponded(agentId?: string) {
@@ -1859,16 +2082,21 @@ export default function App() {
     [agentNotices]
   );
 
+  const hasEscalaPlan = isEscalaPlan(profile?.plan);
+  const isLegalExclusive = isLegalProcessExclusiveUser(profile?.email || user?.email);
+
   const handoffAlertSessions = useMemo(
     () =>
-      aiLeadSessions.filter(
-        (s) =>
-          (s.handoffAlertActive || s.status === 'awaiting_authorization') &&
-          !s.saleCompleted &&
-          s.status !== 'closed' &&
-          s.status !== 'opted_out'
-      ),
-    [aiLeadSessions]
+      hasEscalaPlan || isLegalExclusive
+        ? aiLeadSessions.filter(
+            (s) =>
+              (s.handoffAlertActive || s.status === 'awaiting_authorization') &&
+              !s.saleCompleted &&
+              s.status !== 'closed' &&
+              s.status !== 'opted_out'
+          )
+        : [],
+    [aiLeadSessions, hasEscalaPlan, isLegalExclusive]
   );
 
   const prevAlertsCountRef = useRef<number>(0);
@@ -1918,15 +2146,12 @@ export default function App() {
     [instances, leads, automations]
   );
 
-  const dailyLimit = profile?.dailyMessageLimit ?? 1000;
-  const usagePercent = Math.min(100, Math.round((usage.sentTodayTotal / Math.max(1, dailyLimit)) * 100));
-
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F3F4F6] dark:bg-[#0A0F1A]">
-        <div className="flex items-center gap-3 rounded-[10px] border border-[#E2E5EB] bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-[#101726]">
-          <span className="h-2 w-2 rounded-[2px] bg-[#16A34A]" />
-          <p className="text-sm font-semibold text-[#090D16] dark:text-white">
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] dark:bg-[#0B0F17]">
+        <div className="flex items-center gap-3 rounded-[10px] border border-[#EAECF0] bg-white px-5 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-slate-800 dark:bg-[#111622]">
+          <span className="h-2 w-2 rounded-full bg-[#16A36A]" />
+          <p className="text-sm font-medium text-[#101828] dark:text-white">
             Carregando Outvance...
           </p>
         </div>
@@ -1946,9 +2171,9 @@ export default function App() {
 
   if (!profile) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F3F4F6] p-6 text-center dark:bg-[#0A0F1A]">
-        <div className="w-full max-w-md space-y-4 rounded-[12px] border border-[#E2E5EB] bg-white p-6 dark:border-slate-800 dark:bg-[#101726]">
-          <p className="text-sm font-medium text-[#475569] dark:text-slate-300">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8FAFC] p-6 text-center dark:bg-[#0B0F17]">
+        <div className="w-full max-w-md space-y-4 rounded-[12px] border border-[#EAECF0] bg-white p-6 shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-slate-800 dark:bg-[#111622]">
+          <p className="text-sm font-medium text-[#475467] dark:text-slate-300">
             {dataLoading
               ? 'Verificando cadastro e autorização de acesso...'
               : workspaceBanner?.message || 'Não foi possível validar o acesso desta conta.'}
@@ -1958,14 +2183,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={loadWorkspace}
-                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-[8px] bg-[#16A34A] px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-[#15803D]"
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-[8px] bg-[#16A36A] px-4 text-sm font-medium text-white transition-colors duration-150 hover:bg-[#138A58]"
               >
                 Tentar novamente
               </button>
               <button
                 type="button"
                 onClick={signOutAccount}
-                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-[8px] border border-[#E2E5EB] bg-white px-4 text-sm font-medium text-[#090D16] transition-colors duration-150 hover:bg-[#F8F9FB] dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex h-9 cursor-pointer items-center justify-center rounded-[8px] border border-[#EAECF0] bg-white px-4 text-sm font-medium text-[#101828] transition-colors duration-150 hover:bg-[#F9FAFB] dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 Sair da conta
               </button>
@@ -1990,7 +2215,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#F3F4F6] text-[#090D16] dark:bg-[#0A0F1A] dark:text-slate-100">
+    <div className="flex min-h-screen bg-[#F8FAFC] text-[#101828] dark:bg-[#0B0F17] dark:text-slate-100">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -2015,7 +2240,6 @@ export default function App() {
         handoffAlertsCount={handoffAlertSessions.length}
         pendingRegistrationsCount={pendingRegistrationsCount}
         sentTodayTotal={usage.sentTodayTotal}
-        dailyLimit={dailyLimit}
         theme={theme}
         onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         mobileOpen={mobileMenuOpen}
@@ -2023,31 +2247,46 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
-        {/* Clean 56px Top Command Bar (Top Bar Contract: breadcrumb left + 1-2 primary controls right) */}
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-4 border-b border-[#E2E5EB] bg-white/95 px-3 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-[#101726]/95">
+        {gmpQuotaExceeded && (
+          <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+            <span>
+              Google Maps Platform quota reached. If you are the app owner, visit{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-amber-950 hover:text-amber-800"
+              >
+                maps developer site
+              </a>{' '}
+              for instructions to update your account.
+            </span>
+          </div>
+        )}
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 sm:gap-4 border-b border-[#EAECF0] bg-white/95 px-3 backdrop-blur-sm sm:px-6 dark:border-slate-800 dark:bg-[#111622]/95">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menu"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[#475569] transition-colors hover:bg-[#F1F3F5] hover:text-[#090D16] lg:hidden dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[#475467] transition-colors hover:bg-[#F9FAFB] hover:text-[#101828] lg:hidden dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <Menu className="h-[18px] w-[18px] stroke-[1.75]" />
             </button>
-            <div className="flex min-w-0 items-center gap-2 truncate text-sm">
-              <span className="hidden font-medium text-[#64748B] whitespace-nowrap sm:inline dark:text-slate-400">
+            <div className="flex min-w-0 items-center gap-2 truncate text-[13px]">
+              <span className="hidden font-medium text-[#667085] whitespace-nowrap sm:inline dark:text-slate-400">
                 Outvance
               </span>
-              <span className="hidden text-[#CBD5E1] sm:inline dark:text-slate-600" aria-hidden="true">
+              <span className="hidden text-[#D0D5DD] sm:inline dark:text-slate-700" aria-hidden="true">
                 /
               </span>
-              <h2 className="truncate font-display text-sm font-semibold text-[#090D16] dark:text-white">
+              <h2 className="truncate font-display text-[13px] font-semibold text-[#101828] dark:text-white">
                 {TAB_TITLES[activeTab]}
               </h2>
-              <span className="hidden md:inline-flex items-center gap-1.5 pl-3 text-xs font-medium text-[#64748B] dark:text-slate-400">
+              <span className="hidden md:inline-flex items-center gap-1.5 pl-3 text-xs text-[#667085] dark:text-slate-400">
                 <span
-                  className={`h-1.5 w-1.5 rounded-[2px] ${
-                    connectedCount > 0 ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connectedCount > 0 ? 'bg-[#16A36A]' : 'bg-[#D97706]'
                   }`}
                   aria-hidden="true"
                 />
@@ -2060,17 +2299,16 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {profile.role === 'admin' && activeTab !== 'admin' && (
               <button
                 type="button"
                 onClick={() => setActiveTab('admin')}
-                className="inline-flex h-9 sm:h-8 shrink-0 cursor-pointer items-center gap-1 rounded-[8px] border border-[#E2E5EB] bg-white px-2.5 sm:px-3 text-xs font-medium text-[#090D16] transition-colors duration-150 hover:bg-[#F8F9FB] whitespace-nowrap dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-[7px] border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#344054] transition-colors hover:bg-[#F9FAFB] whitespace-nowrap dark:border-slate-800 dark:bg-[#111622] dark:text-slate-200 dark:hover:bg-slate-800"
               >
-                <span className="sm:hidden">Admin</span>
-                <span className="hidden sm:inline">Painel Admin</span>
+                <span>Admin</span>
                 {pendingRegistrationsCount > 0 && (
-                  <span className="font-mono text-[11px] font-bold tabular-nums text-[#D97706] dark:text-amber-400">
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-[#D97706] dark:text-amber-400">
                     ({pendingRegistrationsCount})
                   </span>
                 )}
@@ -2081,9 +2319,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('connections')}
-                className="inline-flex h-9 sm:h-8 shrink-0 cursor-pointer items-center gap-1.5 sm:gap-2 rounded-[8px] bg-[#16A34A] px-2.5 sm:px-3.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#15803D] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[#16A34A]/25 whitespace-nowrap"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border border-[#EAECF0] bg-white px-2.5 sm:px-3 text-xs font-medium text-[#101828] transition-colors hover:bg-[#F9FAFB] whitespace-nowrap dark:border-slate-800 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
               >
-                <QrCode className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden="true" />
+                <QrCode className="h-3.5 w-3.5 text-[#16A36A] stroke-[1.75]" aria-hidden="true" />
                 <span className="sm:hidden">
                   {connectedCount > 0 ? `${connectedCount} On` : 'Conectar'}
                 </span>
@@ -2097,16 +2335,15 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('campaigns')}
-                className="inline-flex h-9 sm:h-8 shrink-0 cursor-pointer items-center gap-2 rounded-[8px] bg-[#090D16] px-2.5 sm:px-3.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#1E293B] whitespace-nowrap dark:bg-white dark:text-[#090D16] dark:hover:bg-slate-200"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] bg-[#16A36A] px-3 text-xs font-medium text-white transition-colors hover:bg-[#138A58] whitespace-nowrap"
               >
-                <span className="sm:hidden">Campanhas</span>
-                <span className="hidden sm:inline">Ir para Campanhas</span>
+                <span>Campanhas</span>
               </button>
             )}
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-5 sm:space-y-6 px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-5 px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
           {workspaceBanner && (
             <div className="flex items-center justify-between gap-4 rounded-[10px] border border-[#FCA5A5] bg-[#FEE2E2]/80 px-4 py-3 text-sm text-[#991B1B] dark:border-red-700/60 dark:bg-red-950/40 dark:text-red-200">
               <div className="flex items-center gap-2.5 font-medium">
@@ -2172,7 +2409,7 @@ export default function App() {
                     setTemplatesInitialSubTab('notices');
                     setActiveTab('templates');
                   }}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-[8px] border border-[#E2E5EB] bg-white px-3 text-xs font-semibold text-[#090D16] transition-colors duration-150 hover:bg-[#F8F9FB] whitespace-nowrap dark:border-slate-700 dark:bg-[#101726] dark:text-slate-100 dark:hover:bg-slate-800"
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-[8px] border border-[#EAECF0] bg-white px-3 text-xs font-semibold text-[#101828] transition-colors duration-150 hover:bg-[#F9FAFB] whitespace-nowrap dark:border-slate-700 dark:bg-[#111622] dark:text-slate-100 dark:hover:bg-slate-800"
                 >
                   Abrir Avisos ({pendingNoticesCount})
                 </button>
@@ -2182,13 +2419,13 @@ export default function App() {
                 {handoffAlertSessions.slice(0, 4).map((sess) => (
                   <div
                     key={sess.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[#FDE68A] bg-white p-3 dark:border-amber-800/50 dark:bg-[#101726]"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[#FDE68A] bg-white p-3 dark:border-amber-800/50 dark:bg-[#111622]"
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="truncate text-xs font-semibold text-[#090D16] dark:text-white">
+                      <p className="truncate text-xs font-semibold text-[#101828] dark:text-white">
                         {sess.companyName || sess.leadName}
                       </p>
-                      <p className="line-clamp-2 text-xs text-[#475569] dark:text-slate-400">
+                      <p className="line-clamp-2 text-xs text-[#475467] dark:text-slate-400">
                         {sess.handoffAlertReason ||
                           sess.identifiedNeeds ||
                           'Interesse real confirmado — pronto para receber proposta.'}
@@ -2202,7 +2439,7 @@ export default function App() {
                           setSelectedInboxPhone(sess.phone);
                           setActiveTab('inbox');
                         }}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[#16A34A] px-2.5 text-xs font-medium text-white transition-colors duration-150 hover:bg-[#15803D] whitespace-nowrap"
+                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[#16A36A] px-2.5 text-xs font-medium text-white transition-colors duration-150 hover:bg-[#138A58] whitespace-nowrap"
                       >
                         <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Tomar frente da venda</span>
@@ -2211,7 +2448,7 @@ export default function App() {
                         type="button"
                         onClick={() => handleSessionControl(sess.id, 'dismiss_alert')}
                         aria-label="Dispensar alerta"
-                        className="inline-flex h-7 cursor-pointer items-center rounded-[6px] border border-[#E2E5EB] bg-white px-2.5 text-xs font-medium text-[#475569] transition-colors duration-150 hover:bg-[#F8F9FB] hover:text-[#090D16] dark:border-slate-700 dark:bg-[#0A0F1A] dark:text-slate-300 dark:hover:bg-slate-800"
+                        className="inline-flex h-7 cursor-pointer items-center rounded-[6px] border border-[#EAECF0] bg-white px-2.5 text-xs font-medium text-[#475467] transition-colors duration-150 hover:bg-[#F9FAFB] hover:text-[#101828] dark:border-slate-700 dark:bg-[#0E131D] dark:text-slate-300 dark:hover:bg-slate-800"
                       >
                         Dispensar
                       </button>
@@ -2222,228 +2459,370 @@ export default function App() {
             </div>
           )}
 
-          {activeTab === 'overview' && (
-            <OverviewTab
-              instances={instances}
-              leads={leads}
-              campaigns={campaigns}
-              messages={messages}
-              loading={dataLoading}
-              onNavigate={setActiveTab}
-            />
-          )}
+          {!isTabAllowedForPlan(activeTab, profile.plan) ? (
+            (() => {
+              const info =
+                ESCALA_ONLY_TAB_INFO[
+                  activeTab as keyof typeof ESCALA_ONLY_TAB_INFO
+                ] || {
+                  title: 'Você precisa ter o Plano Escala para acessar este recurso',
+                  description: ESCALA_REQUIRED_MESSAGE,
+                };
+              return (
+                <div className="mx-auto max-w-2xl rounded-[10px] border border-[#EAECF0] bg-white p-6 sm:p-8 shadow-[0_1px_2px_rgba(16,24,40,0.03)] dark:border-slate-800 dark:bg-[#111622] space-y-6">
+                  <div className="flex items-start gap-4">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[10px] border border-[#FDE68A] bg-[#FEF3C7] text-[#B45309] dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300">
+                      <Lock className="h-6 w-6 stroke-[1.75]" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <span className="inline-flex items-center rounded-[6px] bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#B45309] dark:bg-amber-950/50 dark:text-amber-300">
+                        Recurso exclusivo do Plano Escala
+                      </span>
+                      <h2 className="font-display text-xl font-bold text-[#101828] dark:text-white">
+                        {info.title}
+                      </h2>
+                      <p className="text-sm text-[#475467] leading-relaxed dark:text-slate-300">
+                        {info.description}
+                      </p>
+                    </div>
+                  </div>
 
-          {activeTab === 'connections' && (
-            <ConnectionsTab
-              instances={instances}
-              liveSessions={liveSessions}
-              onCreateInstance={handleCreateInstance}
-              onDeleteInstance={handleDeleteInstance}
-              onConnectInstance={handleConnectInstance}
-              onRefreshStatus={syncInstanceStatus}
-              onDisconnectInstance={handleDisconnectInstance}
-              onSendTestMessage={(inst, phone, text) =>
-                sendMessageThroughApi({
-                  instance: inst,
-                  phone,
-                  leadId: 'direct_test',
-                  leadName: 'Teste 1-para-1',
-                  campaignId: 'direct',
-                  text,
-                  mode: 'real',
-                })
-              }
-            />
-          )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-[10px] border border-[#EAECF0] bg-[#F9FAFB] p-4 text-xs dark:border-slate-800 dark:bg-[#0E131D]">
+                    <div className="space-y-1.5">
+                      <p className="font-semibold text-[#101828] dark:text-white">
+                        Liberado no seu Plano Pro:
+                      </p>
+                      <p className="flex items-center gap-1.5 text-[#475467] dark:text-slate-300">
+                        <Check className="h-3.5 w-3.5 text-[#16A36A] shrink-0" />
+                        <span>Disparador em massa e fila contínua</span>
+                      </p>
+                      <p className="flex items-center gap-1.5 text-[#475467] dark:text-slate-300">
+                        <Check className="h-3.5 w-3.5 text-[#16A36A] shrink-0" />
+                        <span>Conexões WhatsApp, Leads e Modelos manuais</span>
+                      </p>
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="font-semibold text-[#101828] dark:text-white">
+                        Liberado no Plano Escala:
+                      </p>
+                      <p className="flex items-center gap-1.5 text-[#475467] dark:text-slate-300">
+                        <Check className="h-3.5 w-3.5 text-[#16A36A] shrink-0" />
+                        <span>Agentes IA, Funil Autônomo &amp; Responder por Print</span>
+                      </p>
+                      <p className="flex items-center gap-1.5 text-[#475467] dark:text-slate-300">
+                        <Check className="h-3.5 w-3.5 text-[#16A36A] shrink-0" />
+                        <span>Inbox ao vivo, Automações e Teste IA</span>
+                      </p>
+                    </div>
+                  </div>
 
-          {activeTab === 'leads' && (
-            <LeadsTab
-              leads={leads}
-              onAddLead={handleAddLead}
-              onBulkAddLeads={handleBulkAddLeads}
-              onBulkDeleteLeads={handleBulkDeleteLeads}
-              onUpdateStage={handleUpdateLeadStage}
-              onDeleteLead={handleDeleteLead}
-              onNavigate={setActiveTab}
-            />
-          )}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('billing')}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-[8px] bg-[#16A36A] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#138A58]"
+                    >
+                      Assinar Plano Escala
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('campaigns')}
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-[8px] border border-[#EAECF0] bg-white px-4 text-sm font-semibold text-[#101828] transition-colors hover:bg-[#F9FAFB] dark:border-slate-700 dark:bg-[#0E131D] dark:text-white dark:hover:bg-slate-800"
+                    >
+                      Ir para o Disparador (Campanhas)
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
+          ) : (
+            <>
+              {activeTab === 'overview' && (
+                <OverviewTab
+                  instances={instances}
+                  leads={leads}
+                  campaigns={campaigns}
+                  messages={messages}
+                  aiAgents={aiAgents}
+                  aiLeadSessions={aiLeadSessions}
+                  loading={dataLoading}
+                  isEscala={hasEscalaPlan}
+                  onNavigate={setActiveTab}
+                />
+              )}
 
-          {activeTab === 'templates' && (
-            <TemplatesTab
-              templates={messageTemplates}
-              campaigns={campaigns}
-              aiAgents={aiAgents}
-              messages={messages}
-              notices={agentNotices}
-              leadConfigs={leadAiConfigs}
-              initialSubTab={templatesInitialSubTab}
-              onClearInitialSubTab={() => setTemplatesInitialSubTab(undefined)}
-              sellerName={profile?.displayName || profile?.companyName || ''}
-              onRefreshTemplates={handleRefreshTemplates}
-              onRefreshNotices={handleRefreshNotices}
-              onAuthorizeNotice={handleAuthorizeNotice}
-              onRejectNotice={handleRejectNotice}
-              onTakeoverNotice={handleTakeoverNotice}
-              onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
-              onOpenConversation={(phone) => {
-                setSelectedInboxPhone(phone);
-                setActiveTab('inbox');
-              }}
-              onUseInCampaign={(tpl) => {
-                setSelectedTemplateForCampaign(tpl.id);
-                setActiveTab('campaigns');
-              }}
-            />
-          )}
+              {activeTab === 'connections' && (
+                <ConnectionsTab
+                  instances={instances}
+                  liveSessions={liveSessions}
+                  onCreateInstance={handleCreateInstance}
+                  onDeleteInstance={handleDeleteInstance}
+                  onConnectInstance={handleConnectInstance}
+                  onRefreshStatus={syncInstanceStatus}
+                  onDisconnectInstance={handleDisconnectInstance}
+                  onSendTestMessage={(inst, phone, text) =>
+                    sendMessageThroughApi({
+                      instance: inst,
+                      phone,
+                      leadId: 'direct_test',
+                      leadName: 'Teste 1-para-1',
+                      campaignId: 'direct',
+                      text,
+                      mode: 'real',
+                    })
+                  }
+                />
+              )}
 
-          {activeTab === 'campaigns' && (
-            <CampaignsTab
-              campaigns={campaigns}
-              instances={instances}
-              liveSessions={liveSessions}
-              leads={leads}
-              aiAgents={aiAgents}
-              messageTemplates={messageTemplates}
-              initialSelectedTemplateId={selectedTemplateForCampaign}
-              onClearInitialTemplate={() => setSelectedTemplateForCampaign(undefined)}
-              sellerName={profile?.displayName || profile?.companyName || ''}
-              onNavigate={setActiveTab}
-              onCreateCampaign={handleCreateCampaign}
-              onStartCampaign={handleStartCampaign}
-              onPauseCampaign={handlePauseCampaign}
-              onResumeCampaign={handleResumeCampaign}
-              onCancelCampaign={handleCancelCampaign}
-              onUpdateCampaignIntervals={handleUpdateCampaignIntervals}
-              onFetchCampaignQueue={handleFetchCampaignQueue}
-              onToggleCampaignAI={handleToggleCampaignAI}
-              onDeleteCampaign={handleDeleteCampaign}
-            />
-          )}
+              {activeTab === 'leads' && (
+                <LeadsTab
+                  leads={leads}
+                  onAddLead={handleAddLead}
+                  onBulkAddLeads={handleBulkAddLeads}
+                  onBulkDeleteLeads={handleBulkDeleteLeads}
+                  onUpdateStage={handleUpdateLeadStage}
+                  onUpdatePhone={handleUpdateLeadPhone}
+                  onNormalizePhones={handleNormalizeLeadPhones}
+                  onDeleteLead={handleDeleteLead}
+                  onNavigate={setActiveTab}
+                />
+              )}
 
-          {activeTab === 'automations' && (
-            <AutomationsTab
-              automations={automations}
-              automationLogs={automationLogs}
-              instances={instances}
-              leads={leads}
-              messages={messages}
-              autoEngineEnabled={autoEngineEnabled}
-              onToggleAutoEngine={setAutoEngineEnabled}
-              onCreateAutomation={handleCreateAutomation}
-              onUpdateAutomation={handleUpdateAutomation}
-              onToggleRuleEnabled={handleToggleRuleEnabled}
-              onDeleteAutomation={handleDeleteAutomation}
-              onScanFollowupsNow={runSilenceFollowupScan}
-              onTestSimulateReply={({
-                phone,
-                leadId,
-                leadName,
-                instanceId,
-                incomingText,
-              }) =>
-                runReplyAutomations({
-                  instanceId,
-                  phone,
-                  leadId,
-                  leadName,
-                  body: incomingText,
-                  skipHumanDelay: true,
-                })
-              }
-            />
-          )}
+              {activeTab === 'templates' && (
+                <TemplatesTab
+                  templates={messageTemplates}
+                  campaigns={campaigns}
+                  aiAgents={aiAgents}
+                  messages={messages}
+                  notices={agentNotices}
+                  leadConfigs={leadAiConfigs}
+                  initialSubTab={templatesInitialSubTab}
+                  onClearInitialSubTab={() => setTemplatesInitialSubTab(undefined)}
+                  sellerName={profile?.displayName || profile?.companyName || ''}
+                  isEscala={hasEscalaPlan}
+                  onUpgradeToEscala={() => setActiveTab('billing')}
+                  onRefreshTemplates={handleRefreshTemplates}
+                  onRefreshNotices={handleRefreshNotices}
+                  onAuthorizeNotice={handleAuthorizeNotice}
+                  onRejectNotice={handleRejectNotice}
+                  onTakeoverNotice={handleTakeoverNotice}
+                  onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
+                  onOpenConversation={(phone) => {
+                    setSelectedInboxPhone(phone);
+                    setActiveTab('inbox');
+                  }}
+                  onUseInCampaign={(tpl) => {
+                    setSelectedTemplateForCampaign(tpl.id);
+                    setActiveTab('campaigns');
+                  }}
+                />
+              )}
 
-          {activeTab === 'ai_agents' && (
-            <AIAgentsTab
-              agents={aiAgents}
-              sessions={aiLeadSessions}
-              errorLogs={aiAgentErrors}
-              campaigns={campaigns}
-              messages={messages}
-              leads={leads}
-              instances={instances}
-              initialSelectedSessionId={selectedAiSessionId}
-              onClearInitialSession={() => setSelectedAiSessionId(null)}
-              onOpenInboxForPhone={(phone) => {
-                setSelectedInboxPhone(phone);
-                setActiveTab('inbox');
-              }}
-              onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
-              onRefreshWorkspace={refreshAiWorkspace}
-              onCreateAgent={handleCreateAgent}
-              onUpdateAgent={handleUpdateAgent}
-              onSessionControl={handleSessionControl}
-              onBulkSessionControl={handleBulkSessionControl}
-              onActivateResponded={handleActivateResponded}
-              onReplyNowSession={handleReplyNowSession}
-              onAgentEnterConversation={handleAgentEnterConversation}
-              onNavigate={setActiveTab}
-            />
-          )}
+              {activeTab === 'campaigns' && (
+                <CampaignsTab
+                  campaigns={campaigns}
+                  instances={instances}
+                  liveSessions={liveSessions}
+                  leads={leads}
+                  aiAgents={aiAgents}
+                  messageTemplates={messageTemplates}
+                  initialSelectedTemplateId={selectedTemplateForCampaign}
+                  onClearInitialTemplate={() => setSelectedTemplateForCampaign(undefined)}
+                  sellerName={profile?.displayName || profile?.companyName || ''}
+                  isEscala={hasEscalaPlan}
+                  onNavigate={setActiveTab}
+                  onCreateCampaign={handleCreateCampaign}
+                  onStartCampaign={handleStartCampaign}
+                  onPauseCampaign={handlePauseCampaign}
+                  onResumeCampaign={handleResumeCampaign}
+                  onRetryFailedCampaign={handleRetryFailedCampaign}
+                  onCancelCampaign={handleCancelCampaign}
+                  onUpdateCampaignIntervals={handleUpdateCampaignIntervals}
+                  onFetchCampaignQueue={handleFetchCampaignQueue}
+                  onToggleCampaignAI={handleToggleCampaignAI}
+                  onDeleteCampaign={handleDeleteCampaign}
+                />
+              )}
 
-          {activeTab === 'simulator' && (
-            <SimulatorTab
-              automations={automations}
-              instances={instances}
-              leads={leads}
-              onCreateAutomation={handleCreateAutomation}
-              onNavigate={setActiveTab}
-            />
-          )}
+              {activeTab === 'automations' && (
+                <AutomationsTab
+                  automations={automations}
+                  automationLogs={automationLogs}
+                  instances={instances}
+                  leads={leads}
+                  messages={messages}
+                  autoEngineEnabled={autoEngineEnabled}
+                  onToggleAutoEngine={setAutoEngineEnabled}
+                  onCreateAutomation={handleCreateAutomation}
+                  onUpdateAutomation={handleUpdateAutomation}
+                  onToggleRuleEnabled={handleToggleRuleEnabled}
+                  onDeleteAutomation={handleDeleteAutomation}
+                  onScanFollowupsNow={runSilenceFollowupScan}
+                  onTestSimulateReply={({
+                    phone,
+                    leadId,
+                    leadName,
+                    instanceId,
+                    incomingText,
+                  }) =>
+                    runReplyAutomations({
+                      instanceId,
+                      phone,
+                      leadId,
+                      leadName,
+                      body: incomingText,
+                      skipHumanDelay: true,
+                    })
+                  }
+                />
+              )}
 
-          {activeTab === 'inbox' && (
-            <InboxTab
-              messages={messages}
-              leads={leads}
-              instances={instances}
-              aiAgents={aiAgents}
-              aiLeadSessions={aiLeadSessions}
-              initialSelectedPhone={selectedInboxPhone}
-              onClearInitialPhone={() => setSelectedInboxPhone(null)}
-              onNavigate={setActiveTab}
-              onUpdateLeadStage={handleUpdateLeadStage}
-              onSessionControl={handleSessionControl}
-              onManualHumanReply={handleHumanTakeoverByPhone}
-              onAgentEnterConversation={handleAgentEnterConversation}
-              onSyncInbox={handleSyncInbox}
-              onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
-              onSendReply={({ instance, phone, leadId, leadName, text }) =>
-                sendMessageThroughApi({
-                  instance,
-                  phone,
-                  leadId,
-                  leadName,
-                  campaignId: 'inbox',
-                  text,
-                  mode: 'real',
-                })
-              }
-            />
-          )}
+              {activeTab === 'ai_agents' && (
+                <AIAgentsTab
+                  agents={aiAgents}
+                  sessions={aiLeadSessions}
+                  errorLogs={aiAgentErrors}
+                  campaigns={campaigns}
+                  messages={messages}
+                  leads={leads}
+                  instances={instances}
+                  initialSelectedSessionId={selectedAiSessionId}
+                  onClearInitialSession={() => setSelectedAiSessionId(null)}
+                  onOpenInboxForPhone={(phone) => {
+                    setSelectedInboxPhone(phone);
+                    setActiveTab('inbox');
+                  }}
+                  onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
+                  onRefreshWorkspace={refreshAiWorkspace}
+                  onCreateAgent={handleCreateAgent}
+                  onUpdateAgent={handleUpdateAgent}
+                  onSessionControl={handleSessionControl}
+                  onActivateResponded={handleActivateResponded}
+                  onReplyNowSession={handleReplyNowSession}
+                  onAgentEnterConversation={handleAgentEnterConversation}
+                  onNavigate={setActiveTab}
+                />
+              )}
 
-          {activeTab === 'billing' && (
-            <BillingTab
-              profile={profile}
-              usage={usage}
-              onUpdateWorkspace={handleUpdateWorkspace}
-              onSelectPlan={handleSelectPlan}
-            />
-          )}
+              {activeTab === 'simulator' && (
+                <SimulatorTab
+                  automations={automations}
+                  instances={instances}
+                  leads={leads}
+                  onCreateAutomation={handleCreateAutomation}
+                  onNavigate={setActiveTab}
+                />
+              )}
 
-          {activeTab === 'admin' && profile.role === 'admin' && (
-            <AdminApprovalsTab
-              profile={profile}
-              instances={instances}
-              liveSessions={liveSessions}
-              onRefreshBootstrap={loadWorkspace}
-              onPendingCountChange={setPendingRegistrationsCount}
-              onGoToConnections={() => setActiveTab('connections')}
-            />
+              {activeTab === 'inbox' && (
+                <InboxTab
+                  messages={messages}
+                  leads={leads}
+                  instances={instances}
+                  aiAgents={aiAgents}
+                  aiLeadSessions={aiLeadSessions}
+                  initialSelectedPhone={selectedInboxPhone}
+                  onClearInitialPhone={() => setSelectedInboxPhone(null)}
+                  onNavigate={setActiveTab}
+                  onUpdateLeadStage={handleUpdateLeadStage}
+                  onSessionControl={handleSessionControl}
+                  onManualHumanReply={handleHumanTakeoverByPhone}
+                  onSyncInbox={handleSyncInbox}
+                  onOpenLeadConfig={(target) => setConfigDrawerLead(target)}
+                  onSendReply={({ instance, phone, leadId, leadName, text }) =>
+                    sendMessageThroughApi({
+                      instance,
+                      phone,
+                      leadId,
+                      leadName,
+                      campaignId: 'inbox',
+                      text,
+                      mode: 'real',
+                    })
+                  }
+                />
+              )}
+
+              {activeTab === 'reports' && (
+                <ReportsTab
+                  campaigns={campaigns}
+                  leads={leads}
+                  messages={messages}
+                  aiAgents={aiAgents}
+                  aiLeadSessions={aiLeadSessions}
+                  templates={messageTemplates}
+                  isEscala={hasEscalaPlan}
+                  onNavigate={setActiveTab}
+                />
+              )}
+
+              {activeTab === 'billing' && (
+                <BillingTab
+                  profile={profile}
+                  usage={usage}
+                  onUpdateWorkspace={handleUpdateWorkspace}
+                  onSelectPlan={handleSelectPlan}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsTab
+                  profile={profile}
+                  instances={instances}
+                  theme={theme}
+                  onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+                  autoEngineEnabled={autoEngineEnabled}
+                  onToggleAutoEngine={setAutoEngineEnabled}
+                  onUpdateWorkspace={handleUpdateWorkspace}
+                  onNavigate={setActiveTab}
+                />
+              )}
+
+              {activeTab === 'admin' && profile.role === 'admin' && (
+                <AdminApprovalsTab
+                  profile={profile}
+                  instances={instances}
+                  liveSessions={liveSessions}
+                  onRefreshBootstrap={loadWorkspace}
+                  onPendingCountChange={setPendingRegistrationsCount}
+                  onGoToConnections={() => setActiveTab('connections')}
+                />
+              )}
+
+              {activeTab === 'legal_process' && isLegalExclusive && (
+                <LegalProcessTab
+                  config={legalProcessConfig}
+                  clients={legalClients}
+                  consultations={legalConsultations}
+                  instances={instances}
+                  onConfigChange={setLegalProcessConfig}
+                  onClientsChange={setLegalClients}
+                  onConsultationsChange={setLegalConsultations}
+                  onOpenInbox={(phone) => {
+                    setSelectedInboxPhone(phone);
+                    setActiveTab('inbox');
+                  }}
+                  onRefreshWorkspace={refreshAiWorkspace}
+                />
+              )}
+
+              {activeTab === 'site_studio' &&
+                isSiteStudioExclusiveUser(profile.email || user?.email) && (
+                <SiteStudioTab
+                  instances={instances}
+                  leads={leads}
+                  aiAgents={aiAgents}
+                  isEscala={hasEscalaPlan}
+                  onRefreshBootstrap={loadWorkspace}
+                  onNavigate={setActiveTab}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
 
-      {configDrawerLead && (
+      {hasEscalaPlan && configDrawerLead && (
         <LeadConfigDrawer
           leadId={configDrawerLead.leadId}
           phone={configDrawerLead.phone}
