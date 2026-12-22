@@ -76,8 +76,8 @@ export function buildFallbackSitePayload(params: {
 
   if (templateKey === 'barbearia_estetica') {
     return {
-      headline: `Corte e cuidado com hora marcada em ${city}`,
-      subheadline: 'Escolha o serviço e combine o melhor horário pelo WhatsApp.',
+      headline: `Degradê, barba e navalha com horário marcado em ${city}`,
+      subheadline: 'Veja os serviços, escolha o seu e combine o horário pelo WhatsApp.',
       badgeText: `${niche} · ${city}`,
       aboutTitle: 'Experiência pensada para valorizar o seu estilo',
       aboutText: `Na ${name}, cada atendimento une técnica atualizada, ambiente acolhedor e pontualidade para quem busca resultado de confiança em ${city}.`,
@@ -104,8 +104,8 @@ export function buildFallbackSitePayload(params: {
 
   if (templateKey === 'clinica_saude') {
     return {
-      headline: `Cuidado com atenção e clareza em ${city}`,
-      subheadline: 'Tire suas dúvidas e agende pelo WhatsApp.',
+      headline: `Consultas com calma e orientação clara em ${city}`,
+      subheadline: 'Tire suas dúvidas sobre procedimentos e agende a sua avaliação pelo WhatsApp.',
       badgeText: `${niche} · ${city}`,
       aboutTitle: 'Saúde, confiança e acompanhamento próximo',
       aboutText: `A ${name} oferece atendimento atencioso e comunicação transparente desde o primeiro contato em ${city}.`,
@@ -132,8 +132,8 @@ export function buildFallbackSitePayload(params: {
 
   if (templateKey === 'advocacia_servicos') {
     return {
-      headline: `Orientação jurídica clara em ${city}`,
-      subheadline: 'Explique o seu caso e saiba quais são os próximos passos.',
+      headline: `Entenda o seu caso e os próximos passos em ${city}`,
+      subheadline: 'Conte a situação, tire dúvidas com a equipe e combine a consulta pelo WhatsApp.',
       badgeText: `${niche} · ${city}`,
       aboutTitle: 'Clareza jurídica e acompanhamento transparente',
       aboutText: `Na ${name}, analisamos cada situação com rigor técnico e linguagem acessível para que você tome decisões seguras em ${city}.`,
@@ -160,8 +160,8 @@ export function buildFallbackSitePayload(params: {
 
   if (templateKey === 'delivery_local') {
     return {
-      headline: `Peça direto pelo WhatsApp em ${city}`,
-      subheadline: 'Veja as opções e faça o seu pedido sem complicação.',
+      headline: `Remédios, receitas e pedidos sem fila em ${city}`,
+      subheadline: 'Envie a receita, peça medicamentos ou tire dúvidas com a farmácia pelo WhatsApp.',
       badgeText: `${niche} · ${city}`,
       aboutTitle: 'Sabor fresco preparado na hora para você',
       aboutText: `Na ${name}, selecionamos ingredientes frescos todos os dias para entregar rápido e com padrão de excelência em ${city}.`,
@@ -187,8 +187,8 @@ export function buildFallbackSitePayload(params: {
   }
 
   return {
-    headline: `Atendimento direto em ${city}`,
-    subheadline: 'Conte o que você precisa e receba orientação pelo WhatsApp.',
+    headline: `Serviço rápido e cuidadoso em ${city}`,
+    subheadline: 'Conte o que você precisa e receba o atendimento direto pelo WhatsApp.',
     badgeText: `${niche} · ${city}`,
     aboutTitle: `Por que escolher a ${name}`,
     aboutText: `Atuamos em ${city} com foco em qualidade, agilidade e relacionamento próximo para entregar exatamente o que você precisa.`,
@@ -284,7 +284,7 @@ export function renderSitePreviewHtml(params: {
   // A primeira foto vira destaque no topo; sem foto, um monograma do negócio.
   const heroArt = photos[0]
     ? `<img class="art" src="${escapeHtml(photos[0])}" alt="${escapeHtml(shortName)}">`
-    : `<div class="art mono" aria-hidden="true">${escapeHtml(shortName.charAt(0).toUpperCase())}</div>`;
+    : `<div class="art mono" aria-hidden="true">${escapeHtml(shortName)}</div>`;
   const aboutImg = photos[1] ? `<img class="about-img" src="${escapeHtml(photos[1])}" alt="" loading="lazy">` : '';
   const galleryHtml = photos
     .slice(5)
@@ -313,6 +313,7 @@ export function renderSitePreviewHtml(params: {
     params.mode === 'preview'
       ? `
     <div class="preview-ribbon" role="region" aria-label="Barra de prévia">
+      ${p.client?.photosSource === 'maps' ? '<span>Fotos do Google Maps: prévia interna, troque pelas do cliente antes de publicar</span>' : ''}
       <div class="preview-ribbon-inner">
         <div class="preview-meta">
           <strong>Prévia exclusiva para ${escapeHtml(params.businessName)}</strong>
@@ -355,7 +356,7 @@ header a:last-child{flex:none;font:700 14px '${t.body}',sans-serif;border:2px so
 h1{font-size:clamp(2.3rem,5.6vw,4.2rem);margin-bottom:22px}
 .hero p{max-width:46ch;margin-bottom:34px;font-size:1.15rem;opacity:.85}
 .art{width:100%;aspect-ratio:4/5;max-height:520px;object-fit:cover;border-radius:${t.arch}}
-.mono{display:grid;place-items:center;background:${accent};color:${onAccent};font:600 clamp(7rem,18vw,15rem)/1 '${t.display}',serif;box-shadow:inset 0 0 0 14px ${accent},inset 0 0 0 16px ${onAccent}}
+.mono{display:grid;place-items:center;background:${accent};color:${onAccent};font:600 clamp(2.2rem,4.5vw,3.6rem)/1.05 '${t.display}',serif;text-transform:uppercase;text-align:center;padding:40px;box-shadow:inset 0 0 0 14px ${accent},inset 0 0 0 16px ${onAccent}}
 @media(max-width:759px){.hero{grid-template-columns:1fr;gap:36px}.art{aspect-ratio:4/3;max-height:300px}.hero .btn{display:none}.mono{display:none}}
 section{padding:72px 0}
 .soft{background:${t.soft}}
