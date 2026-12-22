@@ -295,6 +295,10 @@ export function SiteStudioTab({
   const [editSubheadline, setEditSubheadline] = useState('');
   const [editCtaText, setEditCtaText] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editLogoUrl, setEditLogoUrl] = useState('');
+  const [editPhotos, setEditPhotos] = useState('');
+  const [editServices, setEditServices] = useState('');
+  const [editDifferential, setEditDifferential] = useState('');
   const [editPriceBrl, setEditPriceBrl] = useState('497');
   const [editBrandColor, setEditBrandColor] = useState('#16A36A');
   const [editTemplateKey, setEditTemplateKey] = useState<SiteTemplateKey>('negocio_local');
@@ -425,6 +429,11 @@ export function SiteStudioTab({
     setEditSubheadline(selectedProject.sitePayload?.subheadline || '');
     setEditCtaText(selectedProject.sitePayload?.ctaText || '');
     setEditPhone(selectedProject.phone || '');
+    const client = selectedProject.sitePayload?.client;
+    setEditLogoUrl(client?.logoUrl || '');
+    setEditPhotos((client?.photos || []).join('\n'));
+    setEditServices(client?.services || '');
+    setEditDifferential(client?.differential || '');
     setEditPriceBrl(String(selectedProject.priceBrl || 497));
     setEditBrandColor(selectedProject.brandColor || '#16A36A');
     setEditTemplateKey((selectedProject.templateKey as SiteTemplateKey) || 'negocio_local');
@@ -840,6 +849,12 @@ export function SiteStudioTab({
             headline: editHeadline,
             subheadline: editSubheadline,
             ctaText: editCtaText,
+            client: {
+              logoUrl: editLogoUrl.trim(),
+              photos: editPhotos.split('\n').map((u) => u.trim()).filter(Boolean),
+              services: editServices,
+              differential: editDifferential,
+            },
           },
         }),
       });
@@ -2006,6 +2021,41 @@ export function SiteStudioTab({
                             rows={2}
                             value={editSubheadline}
                             onChange={(e) => setEditSubheadline(e.target.value)}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Textarea
+                            label="Serviços do cliente (um por linha)"
+                            rows={3}
+                            value={editServices}
+                            onChange={(e) => setEditServices(e.target.value)}
+                            placeholder="Corte degradê"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Textarea
+                            label="Diferencial do negócio"
+                            rows={3}
+                            value={editDifferential}
+                            onChange={(e) => setEditDifferential(e.target.value)}
+                            placeholder="O que o cliente faz de diferente"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Textarea
+                            label="Fotos (um link https por linha, até 6)"
+                            rows={3}
+                            value={editPhotos}
+                            onChange={(e) => setEditPhotos(e.target.value)}
+                            placeholder="https://..."
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <Input
+                            label="Logo (link https)"
+                            value={editLogoUrl}
+                            onChange={(e) => setEditLogoUrl(e.target.value)}
+                            placeholder="https://..."
                           />
                         </div>
                         <Input
