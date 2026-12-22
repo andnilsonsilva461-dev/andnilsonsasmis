@@ -779,7 +779,7 @@ export const siteStudioConfigs = pgTable('site_studio_configs', {
 
 export interface SiteProjectPayload {
   /** Informações enviadas pelo cliente; preservadas ao gerar novamente. */
-  client?: { logoUrl?: string; photos?: string[]; services?: string; differential?: string };
+  client?: { logoUrl?: string; photos?: string[]; services?: string; differential?: string; mapsPhotoNames?: string[]; photosSource?: string };
   headline: string;
   subheadline: string;
   badgeText: string;
