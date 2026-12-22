@@ -5355,6 +5355,59 @@ function extractJsonObjectFromText(rawText: string): unknown {
   }
 }
 
+// Fotos do Google Maps: guardamos só as referências no projeto e buscamos as imagens
+// na hora da prévia interna (chave fica no servidor). Não são salvas no banco nem publicadas.
+async function attachMapsPhotoNames(
+  uid: string,
+  project: { id: string; sitePayload: SiteProjectPayload },
+  names: string[]
+): Promise<void> {
+  try {
+    await updateSiteProjectForUser(uid, project.id, {
+      sitePayload: {
+        ...project.sitePayload,
+        client: { ...(project.sitePayload?.client || {}), mapsPhotoNames: names.slice(0, 4) },
+      },
+    });
+  } catch (err) {
+    console.warn('Não consegui guardar fotos do Maps:', err);
+  }
+}
+
+async function fetchMapsPhotoDataUri(name: string, apiKey: string): Promise<string> {
+  const meta = await fetchWithTimeout(
+    `https://places.googleapis.com/v1/${name}/media?maxWidthPx=900&skipHttpRedirect=true`,
+    { headers: { 'X-Goog-Api-Key': apiKey } },
+    10000
+  );
+  if (!meta.ok) return '';
+  const json = (await meta.json()) as { photoUri?: string };
+  if (!json.photoUri) return '';
+  const img = await fetchWithTimeout(json.photoUri, {}, 10000);
+  if (!img.ok) return '';
+  const type = (img.headers.get('content-type') || '').split(';')[0];
+  if (!/^image\/(jpeg|png|webp)$/.test(type)) return '';
+  const buf = Buffer.from(await img.arrayBuffer());
+  if (buf.length === 0 || buf.length > 900_000) return '';
+  return `data:${type};base64,${buf.toString('base64')}`;
+}
+
+async function sitePayloadWithMapsPhotos(payload: SiteProjectPayload): Promise<SiteProjectPayload> {
+  const client = payload?.client;
+  if (!client || (client.photos && client.photos.length > 0) || !client.mapsPhotoNames?.length) {
+    return payload;
+  }
+  const apiKey = (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  if (!apiKey) return payload;
+  const uris = (
+    await Promise.all(
+      client.mapsPhotoNames.slice(0, 4).map((n) => fetchMapsPhotoDataUri(n, apiKey).catch(() => ''))
+    )
+  ).filter(Boolean);
+  if (uris.length === 0) return payload;
+  return { ...payload, client: { ...client, photos: uris, photosSource: 'maps' } };
+}
+
 async function generateSitePayloadWithGemini(params: {
   businessName: string;
   niche: string;
@@ -5540,6 +5593,7 @@ interface ProspectedCandidate {
   lng?: number;
   rating?: number;
   userRatingCount?: number;
+  photoNames?: string[];
 }
 
 let geminiSearchToolCooldownUntil = 0;
@@ -5897,6 +5951,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
     'places.rating',
     'places.userRatingCount',
     'places.businessStatus',
+    'places.photos',
   ].join(',');
 
   const res = await fetchWithTimeout(
@@ -5949,6 +6004,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
       rating?: number;
       userRatingCount?: number;
       businessStatus?: string;
+      photos?: Array<{ name?: string }>;
     }>;
   };
 
@@ -6004,6 +6060,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
       lng: typeof p.location?.longitude === 'number' ? p.location.longitude : undefined,
       rating: typeof p.rating === 'number' ? p.rating : undefined,
       userRatingCount: typeof p.userRatingCount === 'number' ? p.userRatingCount : undefined,
+      photoNames: (p.photos || []).map((x) => String(x.name || '')).filter(Boolean).slice(0, 4),
     });
   }
 
@@ -10424,6 +10481,7 @@ Entregue em português do Brasil:
             priceBrl: config.defaultPriceBrl,
             status: 'rascunho',
           });
+          if (c.photoNames?.length) await attachMapsPhotoNames(uid, created, c.photoNames);
           createdProjects.push(created);
           if (tail.length === 8) existingTails.add(tail);
           existingNames.add(nameKey);
@@ -11269,7 +11327,7 @@ Entregue em português do Brasil:
         brandColor: project.brandColor,
         templateKey: project.templateKey,
         priceBrl: project.priceBrl,
-        payload: project.sitePayload,
+        payload: await sitePayloadWithMapsPhotos(project.sitePayload),
         mode: 'preview',
         checkoutUrl: `/checkout-pix/${encodeURIComponent(project.slug)}`,
       });
