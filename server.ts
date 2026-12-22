@@ -5361,13 +5361,25 @@ async function generateSitePayloadWithGemini(params: {
   city: string;
   phone: string;
   address?: string;
+  client?: SiteProjectPayload['client'];
 }): Promise<{ payload: SiteProjectPayload; usedAi: boolean }> {
+  const client = params.client;
+  const clientServices = String(client?.services || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 4);
   const fallback = buildFallbackSitePayload({
     businessName: params.businessName,
     niche: params.niche,
     city: params.city,
     phone: params.phone,
   });
+
+  fallback.client = client;
+  if (clientServices.length > 0) {
+    fallback.services = clientServices.map((title) => ({ title, description: 'Consulte detalhes pelo WhatsApp.' }));
+  }
 
   if (!isGeminiConfigured()) {
     return { payload: fallback, usedAi: false };
@@ -5386,7 +5398,17 @@ async function generateSitePayloadWithGemini(params: {
       `Nicho/Segmento: ${params.niche}`,
       `Cidade/Região: ${params.city || 'Brasil'}`,
       params.address ? `Endereço: ${params.address}` : '',
-      `Regra estrita: nunca invente métricas falsas, prêmios fictícios ou números de clientes irreais. Foque em proposta de valor clara, agendamento/contato direto pelo WhatsApp, 3 serviços principais, 3 diferenciais objetivos, 1 depoimento realista de cliente local e 2 perguntas frequentes.`,
+      clientServices.length ? `Use exatamente estes serviços informados pelo cliente: ${clientServices.join('; ')}` : '',
+      client?.differential ? `Diferencial informado pelo cliente: ${String(client.differential).slice(0, 400)}` : '',
+      `O texto precisa ser específico deste ramo: use o vocabulário do cliente e evite frases que serviriam para qualquer empresa ("qualidade e excelência", "referência na região").`,
+      `Entregue: headline de até 10 palavras com o benefício principal, subheadline de 1 frase, 3 serviços típicos do ramo, 3 diferenciais e 3 perguntas que um cliente faria antes de chamar.`,
+      `Nunca invente depoimentos, números, prêmios, preços, horários, prazos, equipe, estrutura ou tempo de mercado. Deixe testimonials como lista vazia. O que não foi informado deve ser convidado a confirmar pelo WhatsApp.`,
+      /advoc|advog|jur[ií]dic/i.test(params.niche)
+        ? 'Advocacia (regras da OAB): tom informativo e sóbrio, sem promessa de resultado, sem apelo de venda.'
+        : '',
+      /odonto|dentist|m[eé]dic|cl[ií]nica|sa[uú]de|fisio|psic/i.test(params.niche)
+        ? 'Saúde: não prometa resultado nem cura.'
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -5474,18 +5496,14 @@ async function generateSitePayloadWithGemini(params: {
     const differentials = Array.isArray(parsed.differentials)
       ? parsed.differentials.filter((d) => typeof d === 'string' && d.trim()).slice(0, 5)
       : [];
-    const testimonials = Array.isArray(parsed.testimonials)
-      ? parsed.testimonials
-          .filter((t) => t && typeof t.quote === 'string' && t.quote.trim())
-          .slice(0, 2)
-      : [];
-    const faq = Array.isArray(parsed.faq)
+        const faq = Array.isArray(parsed.faq)
       ? parsed.faq
           .filter((f) => f && typeof f.question === 'string' && typeof f.answer === 'string')
           .slice(0, 4)
       : [];
 
     const merged: SiteProjectPayload = {
+      client,
       headline: (parsed.headline || fallback.headline).trim().slice(0, 180),
       subheadline: (parsed.subheadline || fallback.subheadline).trim().slice(0, 320),
       badgeText: (parsed.badgeText || fallback.badgeText).trim().slice(0, 90),
@@ -5494,7 +5512,7 @@ async function generateSitePayloadWithGemini(params: {
       ctaText: (parsed.ctaText || fallback.ctaText).trim().slice(0, 60),
       services: services.length > 0 ? services : fallback.services,
       differentials: differentials.length > 0 ? differentials : fallback.differentials,
-      testimonials: testimonials.length > 0 ? testimonials : fallback.testimonials,
+      testimonials: [],
       faq: faq.length > 0 ? faq : fallback.faq,
       whatsappDisplay: fallback.whatsappDisplay,
       cityLabel: params.city || fallback.cityLabel,
@@ -10656,6 +10674,7 @@ Entregue em português do Brasil:
             city: proj.city,
             phone: proj.phone,
             address: proj.address,
+            client: proj.sitePayload?.client,
           });
           await updateSiteProjectForUser(uid, proj.id, {
             sitePayload: gen.payload,
@@ -10696,6 +10715,7 @@ Entregue em português do Brasil:
           city: project.city,
           phone: project.phone,
           address: project.address,
+          client: project.sitePayload?.client,
         });
         const nextStatus =
           project.status === 'rascunho' ? 'previa_gerada' : project.status;
