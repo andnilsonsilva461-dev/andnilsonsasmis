@@ -89,9 +89,7 @@ export function buildFallbackSitePayload(params: {
         'Pontualidade e ambiente organizado',
         'Confirmação rápida pelo WhatsApp',
       ],
-      testimonials: [
-        { author: 'Cliente frequente', role: city, quote: `Atendimento pontual e resultado excelente sempre que vou à ${name}.` },
-      ],
+      testimonials: [],
       faq: [
         { question: 'Como faço para agendar?', answer: 'Basta clicar no botão de WhatsApp e escolher o melhor horário disponível.' },
         { question: 'Atendem por ordem de chegada?', answer: 'Trabalhamos com horário marcado para garantir zero fila e atendimento exclusivo.' },
@@ -107,7 +105,7 @@ export function buildFallbackSitePayload(params: {
       subheadline: `Especialistas em ${niche.toLowerCase()} prontos para orientar você com clareza, acolhimento e agendamento facilitado.`,
       badgeText: `${niche} · ${city}`,
       aboutTitle: 'Saúde, confiança e acompanhamento próximo',
-      aboutText: `A ${name} oferece estrutura moderna, equipe dedicada e comunicação transparente desde o primeiro contato em ${city}.`,
+      aboutText: `A ${name} oferece atendimento atencioso e comunicação transparente desde o primeiro contato em ${city}.`,
       ctaText: 'Agendar avaliação no WhatsApp',
       services: [
         { title: 'Avaliação Completa', description: 'Escuta atenta e plano de cuidado claro antes de qualquer procedimento.' },
@@ -115,13 +113,11 @@ export function buildFallbackSitePayload(params: {
         { title: 'Estrutura Segura', description: 'Protocolos rigorosos de higiene, conforto e acompanhamento contínuo.' },
       ],
       differentials: [
-        `Equipe qualificada em ${city}`,
+        `Atendimento em ${city}`,
         'Atendimento humanizado sem pressa',
         'Retorno rápido via WhatsApp',
       ],
-      testimonials: [
-        { author: 'Paciente atendido', role: city, quote: `Fui muito bem recebido na ${name}, tudo explicado com clareza desde a recepção.` },
-      ],
+      testimonials: [],
       faq: [
         { question: 'Como agendar minha consulta?', answer: 'Clique em Agendar avaliação no WhatsApp para ver os horários desta semana.' },
         { question: 'Como tirar dúvidas antes de ir?', answer: 'Nossa equipe responde rapidamente pelo WhatsApp oficial.' },
@@ -149,9 +145,7 @@ export function buildFallbackSitePayload(params: {
         'Atendimento ágil pelo WhatsApp',
         `Atuação dedicada em ${city}`,
       ],
-      testimonials: [
-        { author: 'Cliente atendido', role: city, quote: `Atendimento muito claro e responsável na ${name}, me senti seguro em todo o processo.` },
-      ],
+      testimonials: [],
       faq: [
         { question: 'Como iniciar o atendimento?', answer: 'Envie uma mensagem pelo botão de WhatsApp relatando brevemente sua dúvida.' },
         { question: 'Atendem presencialmente e online?', answer: 'Sim, alinhamos o formato mais prático para o seu caso.' },
@@ -172,16 +166,14 @@ export function buildFallbackSitePayload(params: {
       services: [
         { title: 'Cardápio Selecionado', description: 'Opções preparadas na hora com porções generosas e ingredientes frescos.' },
         { title: 'Entrega Ágil', description: 'Logística organizada para o seu pedido chegar rápido e bem embalado.' },
-        { title: 'Pedido Sem Taxas Extras', description: 'Peça direto pelo WhatsApp com atendimento imediato.' },
+        { title: 'Pedido Direto', description: 'Peça pelo WhatsApp, sem precisar instalar aplicativo.' },
       ],
       differentials: [
         `Entrega rápida em ${city}`,
         'Preparo fresco todos os dias',
         'Atendimento direto sem intermediários',
       ],
-      testimonials: [
-        { author: 'Cliente recorrente', role: city, quote: `Sempre peço na ${name}, chega rápido e muito bem embalado.` },
-      ],
+      testimonials: [],
       faq: [
         { question: 'Como faço meu pedido?', answer: 'Clique em Fazer pedido no WhatsApp para receber o cardápio atualizado.' },
         { question: 'Quais regiões atendem?', answer: `Entregamos em ${city} e bairros próximos.` },
@@ -204,13 +196,11 @@ export function buildFallbackSitePayload(params: {
       { title: 'Qualidade Garantida', description: 'Compromisso com prazos, clareza e satisfação em cada entrega.' },
     ],
     differentials: [
-      `Referência local em ${city}`,
+      `Atendimento em ${city}`,
       'Contato direto sem burocracia',
       'Transparência do início ao fim',
     ],
-    testimonials: [
-      { author: 'Cliente local', role: city, quote: `Excelente experiência com a ${name}, atendimento rápido e muito atencioso.` },
-    ],
+    testimonials: [],
     faq: [
       { question: 'Como funciona o atendimento?', answer: 'Clique no botão de WhatsApp abaixo para falar direto com nossa equipe.' },
       { question: 'Qual a região de atendimento?', answer: `Atendemos clientes em ${city} e região.` },
@@ -218,6 +208,24 @@ export function buildFallbackSitePayload(params: {
     whatsappDisplay: formattedPhone,
     cityLabel: city,
   };
+}
+
+// Identidade visual própria por ramo: fontes, fundo do topo, seções alternadas e cantos.
+const THEMES: Record<SiteTemplateKey, { display: string; body: string; hero: string; ink: string; soft: string; radius: string; center: boolean }> = {
+  barbearia_estetica: { display: 'Fraunces', body: 'Figtree', hero: '#241A17', ink: '#FBF3EA', soft: '#F6F1EC', radius: '2px', center: true },
+  clinica_saude: { display: 'Lexend', body: 'Source Sans 3', hero: '#E6F4F1', ink: '#0B2F2B', soft: '#F3F8F7', radius: '18px', center: false },
+  advocacia_servicos: { display: 'EB Garamond', body: 'Inter', hero: '#101B33', ink: '#F4F1E8', soft: '#F4F5F7', radius: '0px', center: false },
+  delivery_local: { display: 'Bricolage Grotesque', body: 'Nunito Sans', hero: '#FFE9B8', ink: '#2A1205', soft: '#FFF8EA', radius: '24px', center: true },
+  negocio_local: { display: 'Sora', body: 'DM Sans', hero: '#F1F5F9', ink: '#0F172A', soft: '#F8FAFC', radius: '10px', center: false },
+};
+
+// Texto claro ou escuro sobre a cor do cliente, para nunca ficar ilegível.
+function textOn(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#FFFFFF';
 }
 
 export function renderSitePreviewHtml(params: {
@@ -248,47 +256,45 @@ export function renderSitePreviewHtml(params: {
       ? params.checkoutUrl
       : `/checkout-pix/${encodeURIComponent(params.slug)}`;
 
-  const isDarkTheme =
-    params.templateKey === 'barbearia_estetica' || params.templateKey === 'advocacia_servicos';
-  const heroBg = isDarkTheme ? '#0F172A' : '#F8FAFC';
-  const heroText = isDarkTheme ? '#F8FAFC' : '#0F172A';
-  const heroSub = isDarkTheme ? '#CBD5E1' : '#475569';
-  const heroCardBg = isDarkTheme ? '#1E293B' : '#FFFFFF';
-  const heroCardBorder = isDarkTheme ? 'rgba(255,255,255,0.12)' : '#E2E8F0';
+  const t = THEMES[params.templateKey as SiteTemplateKey] || THEMES.negocio_local;
+  const onAccent = textOn(accent);
+  const place = params.address || params.city;
+  const waAttrs = `href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer"`;
+  const cta = escapeHtml(p.ctaText || 'Falar no WhatsApp');
+  const font = (name: string) => name.replace(/ /g, '+');
 
   const servicesHtml = (p.services || [])
     .slice(0, 4)
-    .map(
-      (srv, idx) => `
-      <article class="card">
-        <span class="card-num">0${idx + 1}</span>
-        <h3>${escapeHtml(srv.title)}</h3>
-        <p>${escapeHtml(srv.description)}</p>
-      </article>`
-    )
-    .join('\n');
-
+    .map((s) => `<article><h3>${escapeHtml(s.title)}</h3><p>${escapeHtml(s.description)}</p></article>`)
+    .join('');
   const diffsHtml = (p.differentials || [])
     .slice(0, 5)
-    .map(
-      (item) => `
-      <li>
-        <span class="check-dot" aria-hidden="true">&#10003;</span>
-        <span>${escapeHtml(item)}</span>
-      </li>`
-    )
-    .join('\n');
-
+    .map((d) => `<li>${escapeHtml(d)}</li>`)
+    .join('');
+  // Só aceita imagens em https (o conteúdo vem do formulário).
+  const isImg = (u: unknown): u is string => typeof u === 'string' && /^https:\/\/\S+$/i.test(u);
+  const logo = isImg(p.client?.logoUrl) ? p.client.logoUrl : '';
+  const photos = (Array.isArray(p.client?.photos) ? p.client.photos : []).filter(isImg).slice(0, 6);
+  const brandHtml = logo
+    ? `<img class="logo" src="${escapeHtml(logo)}" alt="${escapeHtml(params.businessName)}">`
+    : `<span>${escapeHtml(params.businessName)}</span>`;
+  const galleryHtml = photos
+    .map((u, i) => `<img src="${escapeHtml(u)}" alt="Foto ${i + 1} de ${escapeHtml(params.businessName)}" loading="lazy">`)
+    .join('');
   const faqHtml = (p.faq || [])
     .slice(0, 4)
-    .map(
-      (f) => `
-      <div class="faq-item">
-        <h4>${escapeHtml(f.question)}</h4>
-        <p>${escapeHtml(f.answer)}</p>
-      </div>`
-    )
-    .join('\n');
+    .map((f) => `<details><summary>${escapeHtml(f.question)}</summary><p>${escapeHtml(f.answer)}</p></details>`)
+    .join('');
+
+  // Dados estruturados para o Google; "<" escapado para não fechar a tag script.
+  const jsonLd = JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'LocalBusiness',
+    name: params.businessName,
+    description: p.subheadline,
+    telephone: waPhone ? `+${waPhone}` : undefined,
+    address: place || undefined,
+  }).replace(/</g, '\\u003c');
 
   const previewRibbon =
     params.mode === 'preview'
@@ -309,344 +315,81 @@ export function renderSitePreviewHtml(params: {
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(params.businessName)} — ${escapeHtml(p.badgeText || params.niche)}</title>
-  <meta name="description" content="${escapeHtml(p.subheadline)}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <style>
-    :root {
-      --accent: ${accent};
-      --bg: #ffffff;
-      --surface: #f8fafc;
-      --ink: #0f172a;
-      --muted: #475569;
-      --border: #e2e8f0;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
-      color: var(--ink);
-      background: var(--bg);
-      line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
-    }
-    h1, h2, h3, h4 {
-      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      line-height: 1.18;
-      letter-spacing: -0.02em;
-    }
-    a { color: inherit; text-decoration: none; }
-    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-    .preview-ribbon {
-      background: #101828;
-      color: #f8fafc;
-      border-bottom: 1px solid rgba(255,255,255,0.12);
-      position: sticky;
-      top: 0;
-      z-index: 40;
-    }
-    .preview-ribbon-inner {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 10px 24px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      font-size: 13px;
-    }
-    .preview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    .preview-meta span { color: #cbd5e1; font-size: 12px; }
-    .preview-cta {
-      background: var(--accent);
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 12px;
-      padding: 8px 16px;
-      border-radius: 8px;
-      white-space: nowrap;
-    }
-    .topbar {
-      border-bottom: 1px solid var(--border);
-      background: #ffffff;
-    }
-    .topbar-inner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      height: 68px;
-    }
-    .brand {
-      font-family: 'Plus Jakarta Sans', sans-serif;
-      font-weight: 800;
-      font-size: 18px;
-      color: var(--ink);
-    }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      font-size: 14px;
-      color: var(--muted);
-    }
-    .nav-links a:hover { color: var(--ink); }
-    .btn-primary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      background: var(--accent);
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 14px;
-      padding: 12px 22px;
-      border-radius: 10px;
-      transition: opacity 0.15s ease;
-    }
-    .btn-primary:hover { opacity: 0.92; }
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border: 1px solid var(--border);
-      background: #ffffff;
-      color: var(--ink);
-      font-weight: 600;
-      font-size: 14px;
-      padding: 12px 20px;
-      border-radius: 10px;
-    }
-    .hero {
-      background: ${heroBg};
-      color: ${heroText};
-      padding: 72px 0;
-      border-bottom: 1px solid var(--border);
-    }
-    .hero-grid {
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 40px;
-      align-items: center;
-    }
-    .kicker {
-      font-size: 13px;
-      font-weight: 600;
-      color: ${isDarkTheme ? '#94A3B8' : 'var(--accent)'};
-      margin-bottom: 14px;
-    }
-    .hero h1 {
-      font-size: clamp(2rem, 4vw, 3.1rem);
-      margin-bottom: 18px;
-      text-wrap: balance;
-    }
-    .hero p.lead {
-      font-size: 17px;
-      color: ${heroSub};
-      max-width: 58ch;
-      margin-bottom: 28px;
-    }
-    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-    .hero-panel {
-      background: ${heroCardBg};
-      border: 1px solid ${heroCardBorder};
-      border-radius: 16px;
-      padding: 28px;
-    }
-    .hero-panel h3 { font-size: 16px; margin-bottom: 16px; }
-    .diff-list { list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 14px; color: ${heroSub}; }
-    .diff-list li { display: flex; align-items: flex-start; gap: 10px; }
-    .check-dot {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 20px;
-      height: 20px;
-      border-radius: 6px;
-      background: var(--accent);
-      color: #ffffff;
-      font-size: 12px;
-      font-weight: 700;
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-    section.block { padding: 64px 0; border-bottom: 1px solid var(--border); }
-    section.block.alt { background: var(--surface); }
-    .section-head { max-width: 640px; margin-bottom: 36px; }
-    .section-head h2 { font-size: 28px; margin-bottom: 10px; }
-    .section-head p { color: var(--muted); font-size: 15px; }
-    .grid-3 {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 20px;
-    }
-    .card {
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 24px;
-    }
-    .card-num {
-      display: inline-block;
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--accent);
-      margin-bottom: 10px;
-    }
-    .card h3 { font-size: 18px; margin-bottom: 8px; }
-    .card p { font-size: 14px; color: var(--muted); }
-    .about-split {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 32px;
-      align-items: start;
-    }
-    .quote-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 24px;
-    }
-    .quote-box p { font-size: 15px; color: var(--ink); margin-bottom: 12px; }
-    .quote-author { font-size: 13px; color: var(--muted); }
-    .faq-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-    .faq-item { background: #ffffff; border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-    .faq-item h4 { font-size: 15px; margin-bottom: 8px; }
-    .faq-item p { font-size: 14px; color: var(--muted); }
-    .cta-band {
-      padding: 64px 0;
-      background: #0F172A;
-      color: #F8FAFC;
-      text-align: center;
-    }
-    .cta-band h2 { font-size: 30px; margin-bottom: 12px; }
-    .cta-band p { color: #CBD5E1; max-width: 540px; margin: 0 auto 24px; }
-    footer {
-      padding: 28px 0;
-      background: #0B0F17;
-      color: #94A3B8;
-      font-size: 13px;
-    }
-    .footer-inner {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    @media (max-width: 860px) {
-      .hero-grid, .grid-3, .about-split, .faq-grid { grid-template-columns: 1fr; }
-      .nav-links { display: none; }
-      .hero { padding: 48px 0; }
-    }
-  </style>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(params.businessName)} | ${escapeHtml(params.niche)}${params.city ? ` em ${escapeHtml(params.city)}` : ''}</title>
+<meta name="description" content="${escapeHtml(p.subheadline)}" />
+<script type="application/ld+json">${jsonLd}</script>
+<link href="https://fonts.googleapis.com/css2?family=${font(t.display)}:wght@600&family=${font(t.body)}:wght@400;700&display=swap" rel="stylesheet" />
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font:400 17px/1.65 '${t.body}',system-ui,sans-serif;color:#1c1f26;background:#fff}
+h1,h2,h3{font-family:'${t.display}',system-ui,serif;font-weight:600;line-height:1.12;text-wrap:balance}
+h2{font-size:clamp(1.6rem,3.5vw,2.3rem);margin-bottom:24px}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:3px solid ${accent};outline-offset:3px}
+.wrap{max-width:1040px;margin:0 auto;padding:0 24px}
+.preview-ribbon{background:#101828;color:#fff;font-size:13px}
+.preview-ribbon-inner{max-width:1040px;margin:0 auto;padding:10px 24px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+.preview-meta{display:flex;flex-wrap:wrap;gap:10px}
+.preview-cta,.btn{background:${accent};color:${onAccent};font-weight:700;border-radius:${t.radius};padding:14px 26px;display:inline-block}
+.preview-cta{padding:8px 14px}
+.top{background:${t.hero};color:${t.ink}}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-top:22px;padding-bottom:22px;font:600 20px '${t.display}',serif}
+header a:last-child{font:700 15px '${t.body}',sans-serif;border-bottom:3px solid ${accent}}
+.hero{padding-top:clamp(48px,9vw,110px);padding-bottom:clamp(56px,10vw,120px);${t.center ? 'text-align:center' : ''}}
+h1{font-size:clamp(2.2rem,6vw,4.1rem);max-width:18ch;margin:0 ${t.center ? 'auto' : '0'} 20px}
+.hero p{max-width:54ch;margin:0 ${t.center ? 'auto' : '0'} 32px;font-size:1.1rem}
+section{padding:72px 0}
+.soft{background:${t.soft}}
+.services{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:32px}
+.services article{border-top:3px solid ${accent};padding-top:18px}
+.services h3{font-size:1.3rem;margin-bottom:8px}
+.logo{max-height:56px;max-width:200px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:${t.radius}}
+.about{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:48px}
+.about ul{padding-left:20px}
+.about li{margin-bottom:12px}
+.about li::marker{color:${accent}}
+details{border-bottom:1px solid #d5d8de;padding:18px 0;max-width:720px}
+summary{font-weight:700;cursor:pointer}
+details p{margin-top:10px}
+.end{text-align:center}
+.end p{margin-bottom:24px}
+footer{padding:32px 0 96px;font-size:14px;background:${t.hero};color:${t.ink}}
+.float{position:fixed;left:16px;right:16px;bottom:calc(12px + env(safe-area-inset-bottom,0px));text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+@media(min-width:760px){.float{display:none}footer{padding-bottom:32px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
 </head>
 <body>
-  ${previewRibbon}
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <a href="#topo" class="brand">${escapeHtml(params.businessName)}</a>
-      <nav class="nav-links" aria-label="Menu">
-        <a href="#servicos">Serviços</a>
-        <a href="#sobre">Sobre</a>
-        <a href="#duvidas">Dúvidas</a>
-        <a href="#contato">Contato</a>
-      </nav>
-      <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" class="btn-primary">
-        WhatsApp
-      </a>
-    </div>
-  </header>
-
-  <main id="topo">
-    <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <p class="kicker">${escapeHtml(p.badgeText || `${params.niche} · ${params.city}`)}</p>
-          <h1>${escapeHtml(p.headline)}</h1>
-          <p class="lead">${escapeHtml(p.subheadline)}</p>
-          <div class="hero-actions">
-            <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" class="btn-primary">
-              ${escapeHtml(p.ctaText || 'Falar no WhatsApp')}
-            </a>
-            <a href="#servicos" class="btn-secondary" style="background:transparent;color:${heroText};border-color:${heroCardBorder};">
-              Ver detalhes
-            </a>
-          </div>
-        </div>
-        <div class="hero-panel">
-          <h3>Por que clientes escolhem a ${escapeHtml(params.businessName)}</h3>
-          <ul class="diff-list">
-            ${diffsHtml}
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <section id="servicos" class="block alt">
-      <div class="container">
-        <div class="section-head">
-          <h2>Como podemos ajudar você hoje</h2>
-          <p>Atendimento focado em praticidade, confiança e contato rápido em ${escapeHtml(p.cityLabel || params.city || 'sua região')}.</p>
-        </div>
-        <div class="grid-3">
-          ${servicesHtml}
-        </div>
-      </div>
-    </section>
-
-    <section id="sobre" class="block">
-      <div class="container about-split">
-        <div>
-          <h2 style="font-size:28px;margin-bottom:14px;">${escapeHtml(p.aboutTitle || params.businessName)}</h2>
-          <p style="color:var(--muted);font-size:15px;margin-bottom:18px;">${escapeHtml(p.aboutText)}</p>
-          <p style="font-size:14px;color:var(--ink);"><strong>Região:</strong> ${escapeHtml(params.address || params.city || 'Atendimento local')}</p>
-          <p style="font-size:14px;color:var(--ink);margin-top:6px;"><strong>Contato:</strong> ${escapeHtml(p.whatsappDisplay || params.phone || 'Via WhatsApp')}</p>
-        </div>
-        <div class="quote-box">
-          ${(p.testimonials || [])
-            .slice(0, 1)
-            .map(
-              (t) => `
-              <p>"${escapeHtml(t.quote)}"</p>
-              <div class="quote-author">${escapeHtml(t.author)} · ${escapeHtml(t.role)}</div>`
-            )
-            .join('')}
-        </div>
-      </div>
-    </section>
-
-    <section id="duvidas" class="block alt">
-      <div class="container">
-        <div class="section-head">
-          <h2>Perguntas frequentes</h2>
-        </div>
-        <div class="faq-grid">
-          ${faqHtml}
-        </div>
-      </div>
-    </section>
-
-    <section id="contato" class="cta-band">
-      <div class="container">
-        <h2>Pronto para falar com a ${escapeHtml(params.businessName)}?</h2>
-        <p>Clique abaixo para abrir o WhatsApp agora e receber atendimento direto com nossa equipe.</p>
-        <a href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer" class="btn-primary">
-          ${escapeHtml(p.ctaText || 'Chamar no WhatsApp')}
-        </a>
-      </div>
-    </section>
-  </main>
-
-  <footer>
-    <div class="container footer-inner">
-      <span>${escapeHtml(params.businessName)} · ${escapeHtml(params.city || params.niche)}</span>
-      <span>Atendimento direto via WhatsApp</span>
-    </div>
-  </footer>
+${previewRibbon}
+<div class="top">
+  <header class="wrap">${brandHtml}<a ${waAttrs}>WhatsApp</a></header>
+  <div class="wrap hero">
+    <h1>${escapeHtml(p.headline)}</h1>
+    <p>${escapeHtml(p.subheadline)}</p>
+    <a class="btn" ${waAttrs}>${cta}</a>
+  </div>
+</div>
+<main>
+  ${servicesHtml ? `<section><div class="wrap"><h2>Serviços</h2><div class="services">${servicesHtml}</div></div></section>` : ''}
+  ${galleryHtml ? `<section><div class="wrap"><h2>Fotos</h2><div class="gallery">${galleryHtml}</div></div></section>` : ''}
+  <section class="soft"><div class="wrap about">
+    <div><h2>${escapeHtml(p.aboutTitle || params.businessName)}</h2><p>${escapeHtml(p.aboutText)}</p></div>
+    ${diffsHtml ? `<ul>${diffsHtml}</ul>` : ''}
+  </div></section>
+  ${faqHtml ? `<section><div class="wrap"><h2>Perguntas frequentes</h2>${faqHtml}</div></section>` : ''}
+  <section class="soft end" id="contato"><div class="wrap">
+    <h2>Fale com a ${escapeHtml(params.businessName)}</h2>
+    <p>${escapeHtml(p.whatsappDisplay || params.phone)}${place ? `<br><a href="https://www.google.com/maps/search/?api=1&amp;query=${encodeURIComponent(`${params.businessName} ${place}`)}" target="_blank" rel="noopener noreferrer"><u>${escapeHtml(place)} (ver no mapa)</u></a>` : ''}</p>
+    <a class="btn" ${waAttrs}>${cta}</a>
+  </div></section>
+</main>
+<footer><div class="wrap">${escapeHtml(params.businessName)}${params.city ? `, ${escapeHtml(params.city)}` : ''}</div></footer>
+<a class="btn float" ${waAttrs}>${cta}</a>
 </body>
 </html>`;
 }
