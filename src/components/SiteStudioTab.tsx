@@ -295,6 +295,28 @@ export function SiteStudioTab({
   const [editSubheadline, setEditSubheadline] = useState('');
   const [editCtaText, setEditCtaText] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editNiche, setEditNiche] = useState('');
+
+  // Reduz a foto no navegador e guarda junto com o site (não precisa de link).
+  async function handlePhotoFiles(files: FileList | null) {
+    if (!files?.length) return;
+    try {
+      const urls = await Promise.all(
+        Array.from(files).map(async (file) => {
+          const img = await createImageBitmap(file);
+          const scale = Math.min(1, 1400 / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL('image/jpeg', 0.78);
+        })
+      );
+      setEditPhotos((prev) => [...prev.split('\n').filter(Boolean), ...urls].slice(0, 8).join('\n'));
+    } catch {
+      setFeedback({ type: 'error', message: 'Não consegui ler a foto. Use JPG, PNG ou WebP.' });
+    }
+  }
   const [editLogoUrl, setEditLogoUrl] = useState('');
   const [editPhotos, setEditPhotos] = useState('');
   const [editServices, setEditServices] = useState('');
@@ -429,6 +451,7 @@ export function SiteStudioTab({
     setEditSubheadline(selectedProject.sitePayload?.subheadline || '');
     setEditCtaText(selectedProject.sitePayload?.ctaText || '');
     setEditPhone(selectedProject.phone || '');
+    setEditNiche(selectedProject.niche || '');
     const client = selectedProject.sitePayload?.client;
     setEditLogoUrl(client?.logoUrl || '');
     setEditPhotos((client?.photos || []).join('\n'));
@@ -841,6 +864,7 @@ export function SiteStudioTab({
         method: 'PATCH',
         body: JSON.stringify({
           phone: editPhone,
+          niche: editNiche,
           priceBrl: Number(editPriceBrl) || selectedProject.priceBrl,
           brandColor: editBrandColor,
           templateKey: editTemplateKey,
@@ -2042,13 +2066,22 @@ export function SiteStudioTab({
                           />
                         </div>
                         <div className="sm:col-span-2">
-                          <Textarea
-                            label="Fotos (um link https por linha, até 6)"
-                            rows={3}
-                            value={editPhotos}
-                            onChange={(e) => setEditPhotos(e.target.value)}
-                            placeholder="https://..."
+                          <Input
+                            label="Nicho (depois de mudar, salve e clique em Regerar Copy IA)"
+                            value={editNiche}
+                            onChange={(e) => setEditNiche(e.target.value)}
                           />
+                        </div>
+                        <div className="sm:col-span-2 space-y-2 text-xs">
+                          <label className="block font-medium">Fotos, em ordem: topo, sobre, 3 serviços, galeria</label>
+                          <input type="file" accept="image/*" multiple onChange={(e) => { void handlePhotoFiles(e.target.files); e.target.value = ''; }} />
+                          <div className="flex flex-wrap gap-2">
+                            {editPhotos.split('\n').filter(Boolean).map((url, i) => (
+                              <button type="button" key={i} title="Remover foto" onClick={() => setEditPhotos((prev) => prev.split('\n').filter(Boolean).filter((_, j) => j !== i).join('\n'))}>
+                                <img src={url} alt={`Foto ${i + 1}`} className="h-14 w-14 rounded object-cover" />
+                              </button>
+                            ))}
+                          </div>
                         </div>
                         <div className="sm:col-span-2">
                           <Input
