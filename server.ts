@@ -5364,6 +5364,9 @@ async function generateSitePayloadWithGemini(params: {
   client?: SiteProjectPayload['client'];
 }): Promise<{ payload: SiteProjectPayload; usedAi: boolean }> {
   const client = params.client;
+  if (/est[eé]tica|harmoniza|dermato/i.test(params.businessName) && /barbear/i.test(params.niche) && !/barbear/i.test(params.businessName)) {
+    params = { ...params, niche: 'Clínica de estética' };
+  }
   const clientServices = String(client?.services || '')
     .split('\n')
     .map((line) => line.trim())
