@@ -5928,18 +5928,20 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
   niche: string;
   city: string;
   limit: number;
-}): Promise<{ candidates: ProspectedCandidate[]; citations: string[] }> {
+  pageToken?: string;
+}): Promise<{ candidates: ProspectedCandidate[]; citations: string[]; nextPageToken?: string }> {
   const apiKey = (
     process.env.GOOGLE_MAPS_API_KEY ||
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     ''
   ).trim();
   if (!apiKey) {
-    throw new BadRequestError('Chave da API Google Maps não configurada no servidor.');
+    throw new BadRequestError('Configure GOOGLE_MAPS_API_KEY no servidor para usar a busca automática. Você também pode abrir a pesquisa no Google Maps.');
   }
 
   const pageSize = Math.min(20, Math.max(3, Math.round(params.limit || 12)));
   const fieldMask = [
+    'nextPageToken',
     'places.id',
     'places.displayName',
     'places.formattedAddress',
@@ -5969,13 +5971,14 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
         languageCode: 'pt-BR',
         regionCode: 'BR',
         pageSize,
+        pageToken: params.pageToken || undefined,
       }),
     },
     12000
   );
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
+
     if (res.status === 429) {
       throw new BadRequestError(
         'Cota do Google Maps Places API atingida no momento (429). Aguarde ou verifique seu plano do Google Cloud.'
@@ -5987,11 +5990,12 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
       );
     }
     throw new BadRequestError(
-      `Falha ao consultar Google Maps (${res.status}): ${errText.slice(0, 160)}`
+      `Falha ao consultar Google Maps (${res.status}): tente novamente.`
     );
   }
 
   const json = (await res.json()) as {
+    nextPageToken?: string;
     places?: Array<{
       id?: string;
       displayName?: { text?: string };
@@ -6044,7 +6048,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
     }
     if (!phone) {
       notesParts.push(
-        rawPhone ? `Número não compatível com WhatsApp (${rawPhone})` : 'Sem telefone no Google Maps'
+        rawPhone ? `Confira o telefone (${rawPhone})` : 'Sem telefone no Google Maps'
       );
     }
 
@@ -6073,7 +6077,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
   });
 
   const citations = candidates.map((c) => c.sourceUrl).filter(Boolean).slice(0, 12);
-  return { candidates, citations };
+  return { candidates, citations, nextPageToken: json.nextPageToken };
 }
 
 async function prospectBusinessesWithGemini(params: {
@@ -10397,6 +10401,22 @@ Entregue em português do Brasil:
     }
   });
 
+  app.post('/api/saas/leads/maps', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    const { niche, city, pageToken } = req.body || {};
+    if ([niche, city].some(v => typeof v !== 'string' || !v.trim() || v.length > 120) ||
+        (pageToken !== undefined && (typeof pageToken !== 'string' || pageToken.length > 4096))) {
+      return res.status(400).json({ ok: false, error: 'Confira o nicho e a cidade e refaça a pesquisa.' });
+    }
+    try {
+      const result = await prospectBusinessesWithGoogleMapsPlaces({
+        niche: niche.trim(), city: city.trim(), limit: 20, pageToken,
+      });
+      return res.json({ ok: true, source: 'google_maps_places', ...result });
+    } catch (err) {
+      return sendRouteError(res, err, 'Não foi possível consultar o Google Maps.');
+    }
+  });
+
   app.post('/api/saas/site-studio/prospect', requireAuth, requireApproved, requireSiteStudioExclusive, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
@@ -10421,7 +10441,8 @@ Entregue em português do Brasil:
         Math.max(3, Number(body.limit) || config.dailyProspectLimit || 15)
       );
 
-      const { candidates, citations, source } = await prospectBusinessesWithGemini({
+      const source = 'google_maps_places';
+      const { candidates, citations } = await prospectBusinessesWithGoogleMapsPlaces({
         niche,
         city,
         limit: requestedLimit,
@@ -10496,12 +10517,7 @@ Entregue em português do Brasil:
       return res.json({
         ok: true,
         source,
-        notice:
-          source === 'google_maps_places'
-            ? 'Resultados oficiais carregados direto do Google Maps Places API.'
-            : source === 'open_directory'
-              ? 'Resultados carregados via Diretório Aberto (OpenStreetMap). Confira ou complete os números de WhatsApp antes de importar.'
-              : '',
+        notice: 'Resultados do Google Maps.',
         candidates,
         citations,
         savedLeadsCount,

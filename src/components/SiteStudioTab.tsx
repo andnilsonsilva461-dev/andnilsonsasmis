@@ -501,6 +501,9 @@ export function SiteStudioTab({
       setFeedback({ type: 'error', message: 'Informe nicho e cidade para buscar no Google Maps.' });
       return;
     }
+    setCandidates([]);
+    setCitations([]);
+    setProspectSourceLabel('');
     setBusyAction('prospect');
     setFeedback(null);
     setActiveMapIdx(null);
@@ -604,7 +607,7 @@ export function SiteStudioTab({
         return;
       }
 
-      // Server-side fallback (uses Google Maps Places REST if server key present, or fallback)
+      // Consulta oficial pelo servidor.
       const res = await apiFetch<{
         ok: boolean;
         source?: string;
@@ -631,13 +634,7 @@ export function SiteStudioTab({
       });
       setCandidates(normalizedList);
       setCitations(res.citations || []);
-      setProspectSourceLabel(
-        res.source === 'google_maps_places'
-          ? 'Google Maps Places API (oficial)'
-          : res.source === 'google_search_ai'
-            ? 'Busca Google IA'
-            : 'Diretório Aberto'
-      );
+      setProspectSourceLabel('Google Maps Places API (oficial)');
       setFeedback({
         type: 'info',
         message: res.notice
@@ -1378,7 +1375,7 @@ export function SiteStudioTab({
             <Card>
               <CardHeader
                 title="Buscar empresas direto no Google Maps"
-                subtitle="Consulta oficial na Google Maps Places API para localizar negócios reais com telefone verificado, site e localização no mapa."
+                subtitle="Consulta oficial na Google Maps Places API para localizar negócios reais com telefone, site e localização quando disponíveis."
               />
               <CardBody className="space-y-4">
                 <div className="flex flex-wrap gap-1.5">
