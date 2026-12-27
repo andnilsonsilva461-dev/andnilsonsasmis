@@ -343,3 +343,13 @@ export function generateSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
   return `${prefix}_${Date.now()}_${rand}`;
 }
+
+// Only accept digits published by Places. Never infer a DDD or a ninth digit.
+export function mapsPhoneBR(raw: string): string {
+  if (!/^[+]?[0-9 ().-]+$/.test(raw.trim())) return '';
+  const digits = raw.replace(/\D/g, '');
+  const national = !raw.trim().startsWith('+') && [10, 11].includes(digits.length);
+  const full = national ? '55' + digits : digits;
+  if (!/^55\d{2}(?:[2-5]\d{7}|9\d{8})$/.test(full)) return '';
+  return normalizePhoneBR(full) === full ? full : '';
+}

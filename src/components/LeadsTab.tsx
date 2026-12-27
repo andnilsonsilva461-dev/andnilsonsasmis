@@ -1,3 +1,4 @@
+import { MapsSearch } from './MapsSearch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
@@ -587,6 +588,8 @@ export function LeadsTab({
           </div>
         }
       />
+
+      <MapsSearch leads={leads} onImport={onBulkAddLeads} />
 
       {exportFeedback && (
         <Alert
