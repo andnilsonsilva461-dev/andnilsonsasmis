@@ -101,7 +101,7 @@ export function MapsSearch({ leads, onImport }: Props) {
         <h2 className="flex items-center gap-2 text-sm font-semibold dark:text-white">
           <MapPin className="size-4 text-emerald-600" /> Prospectar no Google Maps
         </h2>
-        <MapsKeySettings />
+        <MapsKeySettings onChange={() => setMessage('')} />
         <form className="mt-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto_auto]"
           onSubmit={e => { e.preventDefault(); void search(); }}>
           <Input id="maps-niche" label="Nicho" placeholder="Ex. clínicas odontológicas" maxLength={120}

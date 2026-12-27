@@ -5,7 +5,7 @@ import { Button, Input } from './ui';
 
 type Status = { personal: boolean; shared: boolean };
 
-export function MapsKeySettings() {
+export function MapsKeySettings({ onChange }: { onChange?: () => void }) {
   const [status, setStatus] = useState<Status>();
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
@@ -15,11 +15,25 @@ export function MapsKeySettings() {
   useEffect(() => {
     const controller = new AbortController();
     apiFetch<Status>(endpoint, { signal: controller.signal })
-      .then(setStatus).catch(() => {
+      .then(data => { if (!controller.signal.aborted) setStatus(data); }).catch(() => {
         if (!controller.signal.aborted) setNotice('Não foi possível conferir a configuração.');
       });
     return () => controller.abort();
   }, []);
+
+  async function checkSaved() {
+    setBusy(true);
+    setNotice('Chave salva. Testando a conexão com o Google…');
+    try {
+      const { issue } = await apiFetch<{ issue: string }>(endpoint, { method: 'POST' });
+      setNotice(issue ? 'Chave salva. ' + issue : 'Chave salva e aceita pelo Google. Você já pode buscar empresas.');
+      if (!issue) onChange?.();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Falha ao testar a chave salva.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function update(method: 'PUT' | 'DELETE') {
     if (busy) return;
@@ -32,11 +46,13 @@ export function MapsKeySettings() {
       });
       setStatus(result);
       setOpen(false);
-      setNotice(method === 'PUT' ? 'Chave testada e salva. Você já pode buscar empresas.' : 'Chave pessoal removida.');
+      setKey('');
+      onChange?.();
+      if (method === 'PUT') await checkSaved();
+      else setNotice('Chave pessoal removida.');
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Não foi possível alterar a chave.');
     } finally {
-      setKey('');
       setBusy(false);
     }
   }
@@ -50,8 +66,9 @@ export function MapsKeySettings() {
           <KeyRound className="size-4" />
           {open ? 'Fechar' : status?.personal ? 'Gerenciar chave' : 'Configurar chave'}
         </Button>
-        {status && <span>{status.personal ? 'Chave pessoal configurada' : status.shared
-          ? 'Chave do servidor disponível' : 'Adicione uma chave para buscar empresas aqui.'}</span>}
+        {status?.personal && <Button size="sm" disabled={busy} onClick={checkSaved}>Testar chave salva</Button>}
+        {status && <span>{status.personal ? 'Chave salva nesta conta' : status.shared
+          ? 'Chave do servidor disponível' : 'Nenhuma chave salva nesta conta.'}</span>}
       </div>
       {open && <form className="mt-3 space-y-3 rounded-lg border border-slate-200 p-4 dark:border-slate-700"
         onSubmit={e => { e.preventDefault(); if (key.trim()) void update('PUT'); }}>
@@ -61,13 +78,13 @@ export function MapsKeySettings() {
           onChange={e => setKey(e.target.value)} />
         <p>Use uma chave de servidor restrita à Places API (New), sem restrição por site. A chave fica criptografada na sua conta.
           {' '}<a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer" className="underline">Abrir Google Cloud</a></p>
-        <p>O teste consulta o Google antes de salvar. As pesquisas podem gerar cobranças na sua conta Google Cloud.</p>
+        <p>A primeira chave fica salva mesmo se o teste falhar. Uma nova chave só substitui a anterior após passar no teste. As pesquisas podem gerar cobranças na sua conta Google Cloud.</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="sm" variant="primary" disabled={busy || !key.trim()}>{busy ? 'Aguarde…' : 'Testar e salvar'}</Button>
+          <Button type="submit" size="sm" variant="primary" disabled={busy || !key.trim()}>{busy ? 'Aguarde…' : 'Salvar e testar'}</Button>
           {status?.personal && <Button size="sm" disabled={busy} onClick={() => update('DELETE')}>Remover chave</Button>}
         </div>
       </form>}
-      {notice && <p className="mt-2" role="status">{notice}</p>}
+      {notice && <p className="mt-2 rounded-lg bg-slate-100 p-3 text-sm font-medium text-slate-900 dark:bg-slate-800 dark:text-white" role="status">{notice}</p>}
     </div>
   );
 }

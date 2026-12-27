@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { readMapsKey, removeMapsKey, validateAndSaveMapsKey } from './src/db/mapsKey.ts';
+import { mapsFailure, testMapsKey, readMapsKey, removeMapsKey, validateAndSaveMapsKey } from './src/db/mapsKey.ts';
 import express from 'express';
 import fs from 'fs';
 import os from 'os';
@@ -5940,7 +5940,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
     ''
   ).trim();
   if (!apiKey) {
-    throw new BadRequestError('Em Leads, clique em Configurar chave para ativar a busca automática. Você também pode abrir a pesquisa no Google Maps.');
+    throw new BadRequestError('Nenhuma chave salva nesta conta. Use Configurar chave nesta tela.');
   }
 
   const pageSize = Math.min(20, Math.max(3, Math.round(params.limit || 12)));
@@ -5981,22 +5981,7 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
     12000
   );
 
-  if (!res.ok) {
-
-    if (res.status === 429) {
-      throw new BadRequestError(
-        'Cota do Google Maps Places API atingida no momento (429). Aguarde ou verifique seu plano do Google Cloud.'
-      );
-    }
-    if (res.status === 403 || res.status === 400) {
-      throw new BadRequestError(
-        `Google Maps Places API recusou a consulta (${res.status}). Verifique se a Places API (New) e a chave estão ativas.`
-      );
-    }
-    throw new BadRequestError(
-      `Falha ao consultar Google Maps (${res.status}): tente novamente.`
-    );
-  }
+  if (!res.ok) throw new BadRequestError(await mapsFailure(res));
 
   const json = (await res.json()) as {
     nextPageToken?: string;
@@ -10415,13 +10400,23 @@ Entregue em português do Brasil:
         return res.status(503).json({ error: 'Não foi possível consultar a configuração do Maps.' });
       }
     })
+    .post(async (req: AuthRequest, res) => {
+      try {
+        const key = await readMapsKey(req.user!.uid);
+        if (!key) return res.status(400).json({ error: 'Nenhuma chave pessoal salva nesta conta.' });
+        const issue = await testMapsKey(key);
+        return res.json({ ok: true, issue });
+      } catch {
+        return res.status(503).json({ error: 'Não foi possível consultar a chave salva.' });
+      }
+    })
     .put(async (req: AuthRequest, res) => {
       try {
         const error = await validateAndSaveMapsKey(req.user!.uid, req.body?.key);
         if (error) return res.status(400).json({ error });
         return res.json({ ok: true, personal: true, shared: false });
       } catch {
-        return res.status(503).json({ error: 'Não foi possível testar e salvar a chave. Tente novamente.' });
+        return res.status(503).json({ error: 'Não foi possível confirmar a gravação da chave. Tente novamente.' });
       }
     })
     .delete(async (req: AuthRequest, res) => {

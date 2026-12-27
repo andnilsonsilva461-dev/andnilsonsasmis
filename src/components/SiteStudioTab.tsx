@@ -1,3 +1,4 @@
+import { MapsKeySettings } from './MapsKeySettings';
 /// <reference types="google.maps" />
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
@@ -1375,6 +1376,7 @@ export function SiteStudioTab({
                 subtitle="Consulta oficial na Google Maps Places API para localizar negócios reais com telefone, site e localização quando disponíveis."
               />
               <CardBody className="space-y-4">
+                <MapsKeySettings onChange={() => setFeedback(null)} />
                 <div className="flex flex-wrap gap-1.5">
                   {QUICK_NICHES.map((n) => (
                     <button
