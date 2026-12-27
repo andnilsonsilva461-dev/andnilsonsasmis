@@ -8,16 +8,24 @@ import { readFile, writeFile } from 'node:fs/promises';
 const require = createRequire(import.meta.url);
 const auth = createRequire(require.resolve('firebase-admin/auth'));
 const dir = dirname(auth.resolve('jwks-rsa'));
-const filename = join(dir, 'utils.js');
-const contents = await readFile(filename, 'utf8');
-if (/require\(['"]jose['"]\)/.test(contents)) {
+for (const file of ['utils.js', 'integrations/passport.js']) {
+  const filename = join(dir, file);
+  const contents = await readFile(filename, 'utf8');
+  if (!/require\(['"]jose['"]\)/.test(contents)) continue;
   const { outputFiles } = await build({
-    stdin: { contents, resolveDir: dir, sourcefile: 'utils.js' },
+    entryPoints: [filename],
     bundle: true,
     platform: 'node',
     target: 'node22',
     format: 'cjs',
-    external: ['./errors/*'],
+    plugins: [{
+      name: 'preserve-jwks-imports',
+      setup(builder) {
+        builder.onResolve({ filter: /.*/ }, ({ importer, path }) => {
+          if (importer === filename && path !== 'jose') return { path, external: true };
+        });
+      },
+    }],
     write: false,
   });
   await writeFile(filename, outputFiles[0].contents);
