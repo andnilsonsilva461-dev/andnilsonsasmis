@@ -21,6 +21,7 @@ import { ESCALA_REQUIRED_MESSAGE, SAAS_PLANS, type SaaSPlanId } from './src/lib/
 import { ensureDatabaseReady, hasDatabaseConfig } from './src/db/index.ts';
 import {
   createPoolDrawer,
+  mapsPhoneBR,
   normalizePhoneBR,
   renderProspectingMessage,
   resolveEffectivePool,
@@ -6019,13 +6020,14 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
   for (const p of rawPlaces) {
     if (p.businessStatus === 'CLOSED_PERMANENTLY') continue;
     const cleanName = String(p.displayName?.text || '').trim().slice(0, 140);
-    if (!cleanName) continue;
-    const dedupKey = (p.id || cleanName).toLowerCase();
+    if (!cleanName || !p.id) continue;
+    const dedupKey = p.id;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
 
     const rawPhone = p.internationalPhoneNumber || p.nationalPhoneNumber || '';
-    const phone = normalizePhoneBR(rawPhone);
+    const phone = mapsPhoneBR(rawPhone);
+    if (!phone) continue;
     const rawWebsite = normalizeCandidateWebsite(p.websiteUri || '');
     const isSocialOnly =
       Boolean(rawWebsite) &&
@@ -6040,22 +6042,18 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
 
     const notesParts: string[] = [];
     if (hasWebsite) {
-      notesParts.push('Possui site no Google Maps (oportunidade de redesign)');
+      notesParts.push('Site listado no Google Maps');
     } else if (isSocialOnly) {
-      notesParts.push('Usa apenas rede social no Google Maps (sem site próprio)');
+      notesParts.push('Link social listado no Google Maps');
     } else {
       notesParts.push('Sem site cadastrado no Google Maps');
     }
-    if (!phone) {
-      notesParts.push(
-        rawPhone ? `Confira o telefone (${rawPhone})` : 'Sem telefone no Google Maps'
-      );
-    }
+
 
     candidates.push({
       name: cleanName,
       phone,
-      address: String(p.formattedAddress || params.city).trim().slice(0, 200),
+      address: String(p.formattedAddress || '').trim().slice(0, 200),
       currentWebsite,
       hasWebsite,
       sourceUrl,

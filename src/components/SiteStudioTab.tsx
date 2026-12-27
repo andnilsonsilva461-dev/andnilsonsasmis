@@ -33,7 +33,7 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { apiFetch } from '../lib/apiClient';
-import { formatPhoneDisplay, normalizePhoneBR } from '../lib/spintax';
+import { formatPhoneDisplay, mapsPhoneBR, normalizePhoneBR } from '../lib/spintax';
 import type {
   AIAgent,
   Lead,
@@ -538,13 +538,14 @@ export function SiteStudioTab({
         for (const p of places || []) {
           if (p.businessStatus === 'CLOSED_PERMANENTLY') continue;
           const cleanName = String(p.displayName || '').trim().slice(0, 140);
-          if (!cleanName) continue;
-          const key = (p.id || cleanName).toLowerCase();
+          if (!cleanName || !p.id) continue;
+          const key = p.id;
           if (seen.has(key)) continue;
           seen.add(key);
 
           const rawPhone = String(p.internationalPhoneNumber || p.nationalPhoneNumber || '').trim();
-          const normalizedPhone = normalizePhoneBR(rawPhone);
+          const normalizedPhone = mapsPhoneBR(rawPhone);
+          if (!normalizedPhone) continue;
           const rawWebsite = String(p.websiteURI || '').trim();
           const isSocialOnly =
             Boolean(rawWebsite) &&
@@ -559,20 +560,16 @@ export function SiteStudioTab({
 
           const notesParts: string[] = [];
           if (hasWebsite) notesParts.push('Possui site no Google Maps');
-          else if (isSocialOnly) notesParts.push('Apenas rede social no Google Maps (sem site próprio)');
-          else notesParts.push('Sem site no Google Maps');
+          else if (isSocialOnly) notesParts.push('Link social listado no Google Maps');
+          else notesParts.push('Site não informado no Google Maps');
 
-          if (!normalizedPhone) {
-            notesParts.push(
-              rawPhone ? `Número não WhatsApp (${rawPhone})` : 'Sem telefone cadastrado no Maps'
-            );
-          }
+
 
           mapped.push({
             name: cleanName,
             phone: normalizedPhone,
             rawPhone,
-            address: String(p.formattedAddress || cleanCity).trim().slice(0, 200),
+            address: String(p.formattedAddress || '').trim().slice(0, 200),
             currentWebsite,
             hasWebsite,
             sourceUrl,
@@ -602,7 +599,7 @@ export function SiteStudioTab({
           message:
             mapped.length > 0
               ? `${mapped.length} empresa(s) encontrada(s) direto no Google Maps em ${cleanCity} (${withPhoneCount} com telefone válido).`
-              : `Nenhuma empresa encontrada no Google Maps para "${cleanNiche}" em ${cleanCity}.`,
+              : `Nenhuma empresa com telefone brasileiro publicado no Google Maps para "${cleanNiche}" em ${cleanCity}.`,
         });
         return;
       }
@@ -1468,7 +1465,7 @@ export function SiteStudioTab({
                             )
                           }
                         >
-                          Só com telefone válido
+                          Selecionar todos com telefone
                         </Button>
                         <Button
                           variant="carbon"
@@ -1527,7 +1524,7 @@ export function SiteStudioTab({
                                   )}
                                 </div>
                                 <p className="text-[11px] text-[#667085] dark:text-slate-400">
-                                  {cand.address || prospectCity} ·{' '}
+                                  {cand.address || 'Endereço não informado'} ·{' '}
                                   {cand.hasWebsite ? 'Já possui site' : 'Sem site próprio detectado'}
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2.5 pt-0.5">

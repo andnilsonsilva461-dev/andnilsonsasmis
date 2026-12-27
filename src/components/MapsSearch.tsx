@@ -68,7 +68,7 @@ export function MapsSearch({ leads, onImport }: Props) {
       for (const p of data.candidates) combined.set(p.sourceUrl, p);
       setPlaces([...combined.values()]);
       setNext(data.nextPageToken || '');
-      if (!combined.size) setMessage('Nenhuma empresa encontrada. Tente outro nicho ou bairro.');
+      if (!combined.size) setMessage('Nenhum contato com telefone brasileiro publicado nesta página.');
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Falha ao pesquisar no Google Maps.');
     } finally {
@@ -136,7 +136,7 @@ export function MapsSearch({ leads, onImport }: Props) {
                   <a href={p.sourceUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold hover:underline">
                     {p.name} <ExternalLink className="inline size-3" />
                   </a>
-                  {p.rating != null && <span> · ★ {p.rating} ({p.userRatingCount || 0})</span>}
+                  {p.rating != null && <span> · ★ {p.rating} {p.userRatingCount != null && '(' + p.userRatingCount + ')'}</span>}
                   <p className="mt-1 text-slate-500 dark:text-slate-400">{p.address}</p>
                   <p className="mt-1">{p.phone && formatPhoneDisplay(p.phone)} {reason}
                     {p.currentWebsite && <a className="ml-2 underline" target="_blank" rel="noopener noreferrer" href={p.currentWebsite}>Site</a>}
@@ -145,7 +145,7 @@ export function MapsSearch({ leads, onImport }: Props) {
               </div>
             ))}
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">O telefone publicado não confirma uma conta de WhatsApp.</p>
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Confira a ficha pelo nome da empresa. O telefone publicado não confirma uma conta de WhatsApp.</p>
         </>}
         {next && <Button className="mt-3" onClick={() => search(next)} disabled={!!busy}>Carregar mais empresas</Button>}
       </CardBody>
