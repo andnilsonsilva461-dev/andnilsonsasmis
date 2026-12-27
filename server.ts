@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { readMapsKey, removeMapsKey, validateAndSaveMapsKey } from './src/db/mapsKey.ts';
 import express from 'express';
 import fs from 'fs';
 import os from 'os';
@@ -5930,14 +5931,16 @@ async function prospectBusinessesWithGoogleMapsPlaces(params: {
   city: string;
   limit: number;
   pageToken?: string;
+  ownerUid?: string;
 }): Promise<{ candidates: ProspectedCandidate[]; citations: string[]; nextPageToken?: string }> {
   const apiKey = (
+    (params.ownerUid ? await readMapsKey(params.ownerUid) : '') ||
     process.env.GOOGLE_MAPS_API_KEY ||
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
     ''
   ).trim();
   if (!apiKey) {
-    throw new BadRequestError('Configure GOOGLE_MAPS_API_KEY no servidor para usar a busca automática. Você também pode abrir a pesquisa no Google Maps.');
+    throw new BadRequestError('Em Leads, clique em Configurar chave para ativar a busca automática. Você também pode abrir a pesquisa no Google Maps.');
   }
 
   const pageSize = Math.min(20, Math.max(3, Math.round(params.limit || 12)));
@@ -10399,6 +10402,37 @@ Entregue em português do Brasil:
     }
   });
 
+  app.route('/api/saas/maps-key')
+    .all(requireAuth, requireApproved, (_req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+      next();
+    })
+    .get(async (req: AuthRequest, res) => {
+      try {
+        const personal = Boolean(await readMapsKey(req.user!.uid));
+        return res.json({ ok: true, personal, shared: Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim() || process.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) });
+      } catch {
+        return res.status(503).json({ error: 'Não foi possível consultar a configuração do Maps.' });
+      }
+    })
+    .put(async (req: AuthRequest, res) => {
+      try {
+        const error = await validateAndSaveMapsKey(req.user!.uid, req.body?.key);
+        if (error) return res.status(400).json({ error });
+        return res.json({ ok: true, personal: true, shared: false });
+      } catch {
+        return res.status(503).json({ error: 'Não foi possível testar e salvar a chave. Tente novamente.' });
+      }
+    })
+    .delete(async (req: AuthRequest, res) => {
+      try {
+        await removeMapsKey(req.user!.uid);
+        return res.json({ ok: true, personal: false, shared: Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim() || process.env.VITE_GOOGLE_MAPS_API_KEY?.trim()) });
+      } catch {
+        return res.status(503).json({ error: 'Não foi possível remover a chave.' });
+      }
+    });
+
   app.post('/api/saas/leads/maps', requireAuth, requireApproved, async (req: AuthRequest, res) => {
     const { niche, city, pageToken } = req.body || {};
     if ([niche, city].some(v => typeof v !== 'string' || !v.trim() || v.length > 120) ||
@@ -10407,7 +10441,7 @@ Entregue em português do Brasil:
     }
     try {
       const result = await prospectBusinessesWithGoogleMapsPlaces({
-        niche: niche.trim(), city: city.trim(), limit: 20, pageToken,
+        niche: niche.trim(), city: city.trim(), limit: 20, pageToken, ownerUid: req.user!.uid,
       });
       return res.json({ ok: true, source: 'google_maps_places', ...result });
     } catch (err) {
@@ -10444,6 +10478,7 @@ Entregue em português do Brasil:
         niche,
         city,
         limit: requestedLimit,
+        ownerUid: uid,
       });
 
       let savedLeadsCount = 0;
