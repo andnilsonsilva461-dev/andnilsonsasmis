@@ -1,3 +1,4 @@
+import { FreeMapsSearch } from './FreeMapsSearch';
 import { MapsKeySettings } from './MapsKeySettings';
 import { useState } from 'react';
 import { ExternalLink, MapPin, Search } from 'lucide-react';
@@ -23,7 +24,11 @@ interface Props {
   onImport: (items: ParsedCsvLead[], niche?: string) => Promise<number>;
 }
 
-export function MapsSearch({ leads, onImport }: Props) {
+export function MapsSearch(props: Props) {
+  return <FreeMapsSearch {...props} />;
+}
+
+function PlacesApiSearch({ leads, onImport }: Props) {
   const [niche, setNiche] = useState('');
   const [city, setCity] = useState('');
   const [places, setPlaces] = useState<Place[]>([]);

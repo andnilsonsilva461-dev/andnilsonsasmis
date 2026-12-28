@@ -1,3 +1,4 @@
+import { FreeMapsSearch } from './FreeMapsSearch';
 import { MapsKeySettings } from './MapsKeySettings';
 /// <reference types="google.maps" />
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
@@ -49,7 +50,7 @@ import type {
 } from '../types';
 import { Alert, Button, Card, CardBody, CardHeader, Input, KpiCard, PageHeader, Select, Tabs, Textarea } from './ui';
 
-const GOOGLE_MAPS_API_KEY = String(import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+const GOOGLE_MAPS_API_KEY: string = ''; // Free search uses Maps URLs only.
 const GMP_ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 
 interface SiteStudioTabProps {
@@ -1370,7 +1371,14 @@ export function SiteStudioTab({
       {subTab === 'prospect' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="space-y-6 lg:col-span-2">
-            <Card>
+            <FreeMapsSearch leads={leads} onImport={async (items, niche) => {
+              const response = await apiFetch<{ insertedCount: number }>('/api/saas/leads/bulk', {
+                method: 'POST', body: JSON.stringify({ items, niche }),
+              });
+              await onRefreshBootstrap().catch(() => setFeedback({ type: 'info', message: 'Atualize a base para ver os contatos salvos.' }));
+              return response.insertedCount;
+            }} />
+            {GOOGLE_MAPS_API_KEY && <Card>
               <CardHeader
                 title="Buscar empresas direto no Google Maps"
                 subtitle="Consulta oficial na Google Maps Places API para localizar negócios reais com telefone, site e localização quando disponíveis."
@@ -1613,7 +1621,7 @@ export function SiteStudioTab({
                   </div>
                 )}
               </CardBody>
-            </Card>
+            </Card>}
           </div>
 
           <div className="space-y-6">

@@ -10387,6 +10387,15 @@ Entregue em português do Brasil:
     }
   });
 
+  // Prevent cached clients from using billed Places searches or test requests.
+  app.all(['/api/saas/leads/maps', '/api/saas/site-studio/prospect', '/api/saas/maps-key'],
+    (req, res, next) => {
+      if (req.method === 'POST' || req.method === 'PUT') {
+        return res.status(410).json({ error: 'Atualize a página para usar a pesquisa gratuita sem chave.' });
+      }
+      return next();
+    });
+
   app.route('/api/saas/maps-key')
     .all(requireAuth, requireApproved, (_req, res, next) => {
       res.set('Cache-Control', 'no-store');
