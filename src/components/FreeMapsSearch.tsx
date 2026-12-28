@@ -1,7 +1,7 @@
 import { categories } from '../lib/osmCategories';
 // IBGE, localidades/municipios?view=nivelado (código, nome e UF).
 import municipalities from '../lib/municipios.json';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, MapPin } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient';
 import { formatPhoneDisplay, normalizePhoneBR } from '../lib/spintax';
@@ -31,11 +31,15 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
   const [savedKey, setSavedKey] = useState(false);
   const [notice, setNotice] = useState('');
   const [found, setFound] = useState<Contact[] | null>(null);
+  const currentSearch = useRef<AbortController | null>(null);
+  useEffect(() => () => currentSearch.current?.abort(), []);
+  const [progress, setProgress] = useState('');
   const term = simple(city);
   const options = term ? cities.filter(c => c.match.startsWith(term)) : [];
   const exact = options.filter(c => c.match === term || c.name === term);
   const place = exact.length === 1 ? exact[0] : undefined;
   function reset() {
+    setProgress('');
     setFound(null);
     setSkip([]);
     setNotice('');
@@ -46,15 +50,37 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
     reset();
     setDraft('');
     setCity(place.label);
-    try {
-      const result = await apiFetch<{contacts:Contact[]}>('/api/saas/leads/openstreetmap', {
-        method:'POST', body:JSON.stringify({code:place.code,category:niche}),
-      });
-      setFound(result.contacts);
-      if (!result.contacts.length) setNotice('Nenhum telefone publicado encontrado neste recorte. Tente outro nicho ou município.');
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Não foi possível consultar o OpenStreetMap.');
-    } finally { setBusy(false); }
+    const controller = new AbortController();
+    currentSearch.current = controller;
+    const combined = new Map<string,Contact>();
+    const statuses = ['CNPJ: buscando…', 'OpenStreetMap: buscando…'];
+    setProgress(statuses.join(' · '));
+    let failures = 0;
+    await Promise.all(['companies','openstreetmap'].map(async (endpoint,i) => {
+      const label = i === 0 ? 'CNPJ' : 'OpenStreetMap';
+      try {
+        const result = await apiFetch<{contacts:Contact[]}>('/api/saas/leads/' + endpoint, {
+          method:'POST', signal:controller.signal, body:JSON.stringify({code:place.code,category:niche}),
+        });
+        if (!Array.isArray(result.contacts)) throw new Error();
+        for (const contact of result.contacts) {
+          if (!combined.has(contact.phone)) combined.set(contact.phone, contact);
+        }
+        statuses[i] = label + ': ' + result.contacts.length;
+        setFound([...combined.values()]);
+      } catch {
+        failures++;
+        statuses[i] = label + (controller.signal.aborted ? ': interrompida' : ': indisponível');
+      }
+      setProgress(statuses.join(' · '));
+    }));
+    currentSearch.current = null;
+    if (!combined.size) {
+      setNotice(failures
+        ? 'Busca incompleta. Tente novamente em instantes ou confira a região no Google Maps.'
+        : 'As duas fontes responderam, mas não encontramos números com DDD neste recorte. Tente outro nicho ou município.');
+    }
+    setBusy(false);
   }
   const contacts = useMemo(() => found ? found.map(c => ({
     ...c, issue:'', mapsUrl:google([c.name,c.address,city,'Brasil'].filter(Boolean).join(', ')),
@@ -86,12 +112,13 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
     try {
       const count = await onImport(selected.map(c => ({
         name: c.name, company: c.name, phone: c.phone, role: '', mapsUrl: c.mapsUrl,
-        notes: c.source ? ['© colaboradores do OpenStreetMap', c.source, c.address, city].filter(Boolean).join(' · ') : 'Contato inserido manualmente' + (city.trim() ? ' · Região pesquisada: ' + city.trim() : ''),
+        notes: c.source ? [c.source.startsWith('https://minhareceita.org/') ? 'Cadastro CNPJ via Minha Receita' : '© colaboradores do OpenStreetMap', c.source, c.address, city].filter(Boolean).join(' · ') : 'Contato inserido manualmente' + (city.trim() ? ' · Região pesquisada: ' + city.trim() : ''),
       })), niche.trim());
       setNotice(count + ' de ' + selected.length + ' contatos salvos na Base de leads.');
       if (count === selected.length && selected.length === rows.length) {
         setDraft('');
         setFound(null);
+        setProgress('');
         setSkip([]);
       }
     } catch (err) {
@@ -134,9 +161,14 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
       </div>
     </form>
     <p className="text-xs text-slate-500 dark:text-slate-400">
-      Busca automática em até 3.000 registros por consulta · <a className="underline" href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer" target="_blank">© colaboradores do OpenStreetMap</a>.
+      Até 150 cadastros de CNPJ via <a className="underline" href="https://minhareceita.org/" target="_blank" rel="noopener noreferrer">Minha Receita</a> e 3.000 registros de <a className="underline" href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer" target="_blank">© colaboradores do OpenStreetMap</a>.
       {' '}Confira os dados no Google Maps. Telefone publicado não confirma WhatsApp ativo.
     </p>
+    {progress && <div className="flex flex-wrap items-center gap-2 text-xs font-medium dark:text-white">
+      <span role="status">{progress}</span>
+      {busy && !!found?.length && progress.includes('buscando') && <Button size="xs"
+        onClick={() => currentSearch.current?.abort()}>Usar resultados disponíveis</Button>}
+    </div>}
     {found && found.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm dark:text-white">
       <strong>{found.length} contatos · {selected.length} selecionados</strong>
       <Button size="xs" disabled={busy} onClick={() => setSkip(selected.length ? rows.map((_,i) => i) : [])}>
@@ -159,13 +191,13 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
             {c.address && <span className="block text-slate-500">{c.address}</span>}
             {c.issue && <span className="block text-amber-700 dark:text-amber-300">{c.issue}</span>}</span>
           <span className="flex shrink-0 flex-col gap-1">
-            {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">Ficha OSM</a>}
+            {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">{c.source.startsWith('https://minhareceita.org/') ? 'CNPJ ' + c.source.split('/').pop() : 'Ficha OSM'}</a>}
             {c.mapsUrl && <a href={c.mapsUrl} target="_blank" rel="noopener noreferrer" className="underline">Google Maps</a>}
           </span>
         </label>)}
       </div>
       <Button variant="primary" disabled={busy || !selected.length || !niche.trim()} onClick={save}>
-        {busy ? 'Salvando…' : 'Salvar na Base de leads (' + selected.length + ')'}
+        {busy ? 'Aguarde…' : 'Salvar na Base de leads (' + selected.length + ')'}
       </Button>
       {!niche.trim() && <p className="text-xs">Informe o nicho para salvar.</p>}
     </>}

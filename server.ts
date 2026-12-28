@@ -1,3 +1,4 @@
+import { searchCompanies } from './src/lib/companySearch.ts';
 import { categories } from './src/lib/osmCategories.ts';
 import { searchOsm } from './src/lib/osmSearch.ts';
 import 'dotenv/config';
@@ -10386,6 +10387,20 @@ Entregue em português do Brasil:
       });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao salvar configurações Pix e entrega.');
+    }
+  });
+
+  app.post('/api/saas/leads/companies', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    const { code, category } = req.body || {};
+    if (typeof code !== 'string' || !/^\d{7}$/.test(code) ||
+        typeof category !== 'string' || !Object.hasOwn(categories, category)) {
+      return res.status(400).json({ error: 'Selecione a cidade e o nicho na lista.' });
+    }
+    try {
+      const contacts = await searchCompanies(code, category as keyof typeof categories);
+      return res.json({ ok: true, contacts });
+    } catch {
+      return res.status(503).json({ error: 'Cadastro de CNPJs indisponível no momento.' });
     }
   });
 
