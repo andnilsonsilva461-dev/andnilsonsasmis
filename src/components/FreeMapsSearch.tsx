@@ -1,3 +1,6 @@
+import { categories } from '../lib/osmCategories';
+// IBGE, localidades/municipios?view=nivelado (código, nome e UF).
+import municipalities from '../lib/municipios.json';
 import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, MapPin } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient';
@@ -7,21 +10,55 @@ import type { ParsedCsvLead } from '../lib/csvLeadParser';
 import type { Lead } from '../types';
 import { Button, Card, Input, Textarea } from './ui';
 
+const simple = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const cities = municipalities.map(([id,name,state]) => ({
+  code:String(id), label:name + ' - ' + state, match:simple(name + ' ' + state), name:simple(String(name)),
+}));
+const google = (q: string) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+type Contact = {name:string; phone:string; source:string; address:string};
+
 interface Props {
   leads: Lead[];
   onImport: (items: ParsedCsvLead[], niche?: string) => Promise<number>;
 }
 
 export function FreeMapsSearch({ leads, onImport }: Props) {
-  const [niche, setNiche] = useState('');
+  const [niche, setNiche] = useState('Barbearias');
   const [city, setCity] = useState('');
   const [draft, setDraft] = useState('');
   const [skip, setSkip] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [savedKey, setSavedKey] = useState(false);
   const [notice, setNotice] = useState('');
-  const ready = Boolean(niche.trim() && city.trim());
-  const contacts = useMemo(() => parseMapsContacts(draft), [draft]);
+  const [found, setFound] = useState<Contact[] | null>(null);
+  const term = simple(city);
+  const options = term ? cities.filter(c => c.match.startsWith(term)) : [];
+  const exact = options.filter(c => c.match === term || c.name === term);
+  const place = exact.length === 1 ? exact[0] : undefined;
+  function reset() {
+    setFound(null);
+    setSkip([]);
+    setNotice('');
+  }
+  async function search() {
+    if (busy || !place) return;
+    setBusy(true);
+    reset();
+    setDraft('');
+    setCity(place.label);
+    try {
+      const result = await apiFetch<{contacts:Contact[]}>('/api/saas/leads/openstreetmap', {
+        method:'POST', body:JSON.stringify({code:place.code,category:niche}),
+      });
+      setFound(result.contacts);
+      if (!result.contacts.length) setNotice('Nenhum telefone publicado encontrado neste recorte. Tente outro nicho ou município.');
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Não foi possível consultar o OpenStreetMap.');
+    } finally { setBusy(false); }
+  }
+  const contacts = useMemo(() => found ? found.map(c => ({
+    ...c, issue:'', mapsUrl:google([c.name,c.address,city,'Brasil'].filter(Boolean).join(', ')),
+  })) : parseMapsContacts(draft).map(c => ({...c,source:'',address:''})), [draft,found,city]);
   const seen = new Set(leads.map(l => normalizePhoneBR(l.phone)));
   const rows = contacts.map(c => {
     const issue = c.issue || (seen.has(c.phone) ? 'Telefone já cadastrado ou repetido.' : '');
@@ -49,11 +86,12 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
     try {
       const count = await onImport(selected.map(c => ({
         name: c.name, company: c.name, phone: c.phone, role: '', mapsUrl: c.mapsUrl,
-        notes: 'Contato inserido manualmente' + (city.trim() ? ' · Região pesquisada: ' + city.trim() : ''),
+        notes: c.source ? ['© colaboradores do OpenStreetMap', c.source, c.address, city].filter(Boolean).join(' · ') : 'Contato inserido manualmente' + (city.trim() ? ' · Região pesquisada: ' + city.trim() : ''),
       })), niche.trim());
       setNotice(count + ' de ' + selected.length + ' contatos salvos na Base de leads.');
       if (count === selected.length && selected.length === rows.length) {
         setDraft('');
+        setFound(null);
         setSkip([]);
       }
     } catch (err) {
@@ -64,40 +102,66 @@ export function FreeMapsSearch({ leads, onImport }: Props) {
   return <Card className="space-y-4">
     <div className="flex flex-wrap items-center gap-2">
       <MapPin className="size-4 text-emerald-600" />
-      <h2 className="text-sm font-semibold dark:text-white">Prospecção no Google Maps</h2>
+      <h2 className="text-sm font-semibold dark:text-white">Buscar empresas com telefone</h2>
       <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800">Sem chave e sem cobrança de API</span>
     </div>
-    <div className="flex flex-wrap gap-2">
-      {['Barbearias','Clínicas odontológicas','Restaurantes','Farmácias','Oficinas'].map(n =>
-        <Button key={n} size="xs" variant={niche === n ? 'subtle' : 'secondary'} disabled={busy}
-          onClick={() => setNiche(n)}>{n}</Button>)}
-    </div>
-    <form action="https://www.google.com/maps/search/" method="get" target="_blank" rel="noopener noreferrer"
-      className="grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto]">
-      <input type="hidden" name="api" value="1" />
-      <input type="hidden" name="query" value={[niche.trim(),city.trim(),'Brasil'].join(', ')} />
-      <Input id="maps-niche" label="Nicho" required maxLength={80} value={niche} disabled={busy}
-        placeholder="Ex. Barbearias" onChange={e => setNiche(e.target.value)} />
-      <Input id="maps-city" label="Cidade ou bairro" required maxLength={120} value={city} disabled={busy}
-        placeholder="Ex. Centro, Recife – PE" onChange={e => setCity(e.target.value)} />
-      <Button type="submit" variant="primary" disabled={!ready || busy}>Abrir Google Maps <ExternalLink className="size-4" /></Button>
+    <form onSubmit={e => { e.preventDefault(); void search(); }} className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs font-medium dark:text-white">Nicho
+          <select value={niche} disabled={busy} onChange={e => { reset(); setNiche(e.target.value); }}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+            {Object.keys(categories).map(n => <option key={n}>{n}</option>)}
+          </select>
+        </label>
+        <div>
+          <Input id="osm-city" label="Município e UF" maxLength={90} value={city} disabled={busy}
+            list="osm-cities" autoComplete="off" placeholder="Ex. São Paulo - SP"
+            onChange={e => { reset(); setCity(e.target.value); }} />
+          <datalist id="osm-cities">
+            {options.slice(0,50).map(c => <option key={c.code} value={c.label} />)}
+          </datalist>
+          {term && !place && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Selecione o município com a UF.</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" variant="primary" disabled={!place || busy}>
+          {busy ? 'Aguarde…' : 'Buscar automaticamente'}
+        </Button>
+        <a href={google([niche,city,'Brasil'].filter(Boolean).join(', '))} target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          Abrir Google Maps <ExternalLink className="size-4" />
+        </a>
+      </div>
     </form>
-    <div className="space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-600 dark:text-slate-300">
-      <h3 className="text-sm font-semibold dark:text-white">Adicionar contatos encontrados</h3>
-      <p>O Maps abre em outra aba. Copie o nome e o telefone com DDD de cada ficha e cole abaixo. Você também pode incluir o link da ficha.</p>
+    <p className="text-xs text-slate-500 dark:text-slate-400">
+      Busca automática em até 3.000 registros por consulta · <a className="underline" href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer" target="_blank">© colaboradores do OpenStreetMap</a>.
+      {' '}Confira os dados no Google Maps. Telefone publicado não confirma WhatsApp ativo.
+    </p>
+    {found && found.length > 0 && <div className="flex flex-wrap items-center justify-between gap-2 text-sm dark:text-white">
+      <strong>{found.length} contatos · {selected.length} selecionados</strong>
+      <Button size="xs" disabled={busy} onClick={() => setSkip(selected.length ? rows.map((_,i) => i) : [])}>
+        {selected.length ? 'Desmarcar todos' : 'Selecionar disponíveis'}
+      </Button>
+    </div>}
+    {!found && <details className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
+      <summary className="cursor-pointer">Inclusão manual opcional</summary>
       <Textarea aria-label="Contatos encontrados" rows={4} disabled={busy} value={draft}
         placeholder="Nome da empresa | telefone com DDD | link opcional"
         onChange={e => { setDraft(e.target.value); setSkip([]); setNotice(''); }} />
       <p>Use uma empresa por linha. Se copiar várias linhas da mesma ficha, deixe uma linha em branco entre empresas. Confira os números antes de importar.</p>
-    </div>
+    </details>}
     {!!rows.length && <>
-      <div className="max-h-64 divide-y overflow-auto text-xs dark:text-white">
+      <div className="max-h-96 divide-y overflow-auto text-xs dark:text-white">
         {rows.map((c,i) => <label key={i} className="flex items-center gap-2 py-3">
           <input type="checkbox" checked={!c.issue && !skip.includes(i)} disabled={busy || !!c.issue}
             onChange={e => setSkip(e.target.checked ? skip.filter(j => j !== i) : [...skip,i])} />
           <span className="min-w-0 flex-1 break-words">{c.name || 'Sem nome'} {c.phone && ' · ' + formatPhoneDisplay(c.phone)}
+            {c.address && <span className="block text-slate-500">{c.address}</span>}
             {c.issue && <span className="block text-amber-700 dark:text-amber-300">{c.issue}</span>}</span>
-          {c.mapsUrl && <a href={c.mapsUrl} target="_blank" rel="noopener noreferrer" className="underline">Ver ficha</a>}
+          <span className="flex shrink-0 flex-col gap-1">
+            {c.source && <a href={c.source} target="_blank" rel="noopener noreferrer" className="underline">Ficha OSM</a>}
+            {c.mapsUrl && <a href={c.mapsUrl} target="_blank" rel="noopener noreferrer" className="underline">Google Maps</a>}
+          </span>
         </label>)}
       </div>
       <Button variant="primary" disabled={busy || !selected.length || !niche.trim()} onClick={save}>

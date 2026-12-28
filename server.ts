@@ -1,3 +1,5 @@
+import { categories } from './src/lib/osmCategories.ts';
+import { searchOsm } from './src/lib/osmSearch.ts';
 import 'dotenv/config';
 import { mapsFailure, testMapsKey, readMapsKey, removeMapsKey, validateAndSaveMapsKey } from './src/db/mapsKey.ts';
 import express from 'express';
@@ -10384,6 +10386,20 @@ Entregue em português do Brasil:
       });
     } catch (err) {
       return sendRouteError(res, err, 'Erro ao salvar configurações Pix e entrega.');
+    }
+  });
+
+  app.post('/api/saas/leads/openstreetmap', requireAuth, requireApproved, async (req: AuthRequest, res) => {
+    const { code, category } = req.body || {};
+    if (typeof code !== 'string' || !/^\d{7}$/.test(code) ||
+        typeof category !== 'string' || !Object.hasOwn(categories, category)) {
+      return res.status(400).json({ error: 'Selecione a cidade e o nicho na lista.' });
+    }
+    try {
+      const contacts = await searchOsm(code, category as keyof typeof categories);
+      return res.json({ ok: true, contacts });
+    } catch {
+      return res.status(503).json({ error: 'O OpenStreetMap está ocupado. Tente novamente em alguns instantes ou abra o Google Maps.' });
     }
   });
 
